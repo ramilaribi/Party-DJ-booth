@@ -125,6 +125,14 @@ The **Sound check** button under the QR code counts what's left to do, and opens
 
 Each row turns green on its own when it's true, and most have a one-click fix: **Unlock audio**, **Set to 80%**, **Show the QR code**, **Mix next**, **Talk**, and **Keep awake**. Keep awake uses the browser's screen wake lock, so the Mac won't sleep while the booth is open. The two rows you confirm yourself (transitions and notifications) stay checked for the rest of the day.
 
+## One Booth At A Time
+
+Only one window plays. If the booth is open somewhere else too (Chrome and Safari, two tabs, or another app's browser), the extra window shows **The booth is open in another window** and stays silent, so no song ever plays twice and phones control just one booth.
+
+- **Use this window as the booth** moves the booth there. The old window stops its music and goes on standby.
+- YouTube songs and downloaded songs come with it. Music files chosen from the Mac have to be chosen again in the new window.
+- Reloading the booth page keeps it as the booth.
+
 ## Get Music Back
 
 When the room goes quiet, press **Get music back**. It's under Prev / Play / Next on the Mac, and under Now playing on your phone. Or say "get the music back". The booth checks, in order:
@@ -375,6 +383,8 @@ Crossfades run on the browser's audio clock, so they still finish if the booth w
 - Useful before a chorus, drop, or room reset.
 
 ## Phone Cannot Connect
+
+If phones say **The booth isn't open** while a booth window is open, that window is probably on standby: press **Use this window as the booth** on it.
 
 The phone shows a banner at the top when it can't control the booth, and dims its controls. Taps aren't saved up for later: nothing is sent until the banner goes away, so a Next pressed during a Wi-Fi drop won't skip a song when the phone reconnects.
 

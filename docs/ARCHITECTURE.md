@@ -69,7 +69,7 @@ YouTube tracks are streamed, never stored. The booth plays them through YouTube'
 4. The server checks the role before accepting the socket (see [Access Control](#access-control)).
 5. Mac broadcasts state with `display:state`.
 6. Phone sends commands with `remote:command`.
-7. Server forwards commands as `player:command` to the booth only (the `booth` room), so phones never see each other's commands. Guest commands are checked and rebuilt first (see [Guests](#guests)).
+7. Server forwards commands as `player:command` to the booth that plays only (see [One Booth At A Time](#one-booth-at-a-time)), so phones never see each other's commands. Guest commands are checked and rebuilt first (see [Guests](#guests)).
 8. Mac handles commands and rebroadcasts updated state.
 9. Mac sends guests' song requests with `display:requests`. The server keeps the latest list and passes it to DJ phones only (the `remotes` room) as `requests`, and sends it to each DJ phone when it connects.
 
@@ -273,6 +273,11 @@ The phone remote is a home-screen web app, not a full PWA:
 - **Friend ids.** `friendId` is a hash of the friends code and the phone's address, so it stays the same across reconnects without showing other phones the address. The server sends each friend its own id (`friend:me`), so the phone can mark its own picks in the turns everyone sees.
 - **Booth.** `booth.picks` holds `{ trackId, friendId, at }`, at most 3 per friend (`pickLimit`). `turnOrder()` in `public/turns.js` orders them: the friend who has waited longest since their last song goes first (`booth.lastTurn`), ties to whoever picked first, and each friend's picks keep their order. `chooseNextIndex()` takes the DJ's Up next first, then the turns, then Auto DJ. `rememberPlay()` removes a pick when it starts and stamps that friend's turn. Picks of unplayable tracks are skipped.
 - **Phones.** The state carries `turns` (track id, friend id, name) in play order. Friend phones show them with Remove on their own, a Pick button per queue row, and YouTube results with Add to my turns. DJ phones and the booth show the turns with Drop. Friends' search card is YouTube only, without Add all or playlist import.
+
+## One Booth At A Time
+
+- **Server.** `activeBoothId` is the one booth socket that plays. A booth connecting with `wasActive: true` in its handshake takes that place; any other booth plays only if no booth does, and otherwise gets `booth:standby`. `booth:takeover` from a booth socket moves the place and sends `booth:standby` to the old one. Commands, `download:ready`, and the request list go only to the active booth, and only its `display:state` and `display:requests` count. `presence.displays` counts only the active booth. When it disconnects, no other window is promoted by itself.
+- **Booth.** `boothActive` starts false, so a window sends nothing until the server says `booth:active`. `becomeBooth()` then restores YouTube songs from the server's copy of the queue (`restoreYouTubeQueue()`) before the window's own queue replaces it. It also remembers the tab in session storage, so a reload or a server restart claims the place back. `goOnStandby()` stops both decks, stops listening, and shows a standby dialog that can't be dismissed, with **Use this window as the booth**.
 
 ## Get Music Back
 

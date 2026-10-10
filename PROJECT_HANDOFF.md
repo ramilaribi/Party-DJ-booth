@@ -100,22 +100,22 @@ Not verified yet:
 Found in the 2026-10-09 code review and not fixed yet, most important first:
 
 1. **Large libraries are slow.** Each imported file triggers a full queue re-render and a full playlist broadcast. The whole playlist is also resent every 700 ms. (Phones now skip redrawing the queue when nothing in it changed.)
-2. **Two booth tabs both play.** Every remote command reaches every open booth tab.
-3. **Download leftovers.** A failed download leaves a `.download` temp file. Parallel downloads of the same file share one temp path.
-4. **YouTube decks have no effects.** YouTube's audio never reaches Web Audio, so a YouTube deck has no EQ, filter, tempo, BPM, or beat matching, and transitions from it fall back to a crossfade.
-5. **No visualizer or EQ on YouTube tracks.** Their audio stays inside YouTube's cross-origin player and can't reach Web Audio.
-6. **A YouTube start can't be retried mid-transition.** A video that times out while starting is skipped for this round and retried in the next one.
-7. **Voice is push-to-talk and English only.** There's no always-listening wake word yet, and the parser only knows English phrases. French commands would need a second pattern set and a language switch for the recognizer.
-8. **Chrome's speech recognition is online.** It sends audio to Google's servers and needs internet. Safari uses on-device macOS Dictation when it's enabled.
-9. **No loops yet.** They need an `AudioBufferSourceNode` playback engine instead of `<audio>` elements.
-10. **BPM detection assumes a steady tempo.** Songs with tempo changes, live drums, or no clear kick may get a wrong BPM or "no steady beat". Beat matching then lands off-beat, or is skipped.
-11. **Manual mix keeps matched tempos.** After Sync or an automatic fade in Manual mix, the deck stays at the matched tempo; only Auto mix eases back. A long Manual mix session can drift away from the songs' original tempos.
-12. **Two videos share the stage during a mix.** Each YouTube player must stay visible while it plays, so the stage splits into two smaller videos for the length of a YouTube-to-YouTube transition.
-13. **Guest votes are counted per network address.** Phones that reach the Mac through one shared address (rare on home Wi-Fi, possible on some venue networks) share one vote per song.
-14. **Vibration is Android only.** iPhones don't support the Vibration API, so a tap there only flashes.
-15. **Get music back can't hear the room.** It checks everything inside the browser, but not the Mac's own volume, the output device, or the speakers. The watchdog notices a song whose clock stops, not one playing into a muted Mac.
-16. **No offline page for the phone app.** Service workers need HTTPS and phones use plain http, so opening the home-screen remote while the server is off shows the browser's error page.
-17. **The DJ code lasts until it's replaced.** It survives restarts on purpose (for the home-screen remote), so a leaked DJ link keeps working until someone presses New DJ code.
+2. **Download leftovers.** A failed download leaves a `.download` temp file. Parallel downloads of the same file share one temp path.
+3. **YouTube decks have no effects.** YouTube's audio never reaches Web Audio, so a YouTube deck has no EQ, filter, tempo, BPM, or beat matching, and transitions from it fall back to a crossfade.
+4. **No visualizer or EQ on YouTube tracks.** Their audio stays inside YouTube's cross-origin player and can't reach Web Audio.
+5. **A YouTube start can't be retried mid-transition.** A video that times out while starting is skipped for this round and retried in the next one.
+6. **Voice is push-to-talk and English only.** There's no always-listening wake word yet, and the parser only knows English phrases. French commands would need a second pattern set and a language switch for the recognizer.
+7. **Chrome's speech recognition is online.** It sends audio to Google's servers and needs internet. Safari uses on-device macOS Dictation when it's enabled.
+8. **No loops yet.** They need an `AudioBufferSourceNode` playback engine instead of `<audio>` elements.
+9. **BPM detection assumes a steady tempo.** Songs with tempo changes, live drums, or no clear kick may get a wrong BPM or "no steady beat". Beat matching then lands off-beat, or is skipped.
+10. **Manual mix keeps matched tempos.** After Sync or an automatic fade in Manual mix, the deck stays at the matched tempo; only Auto mix eases back. A long Manual mix session can drift away from the songs' original tempos.
+11. **Two videos share the stage during a mix.** Each YouTube player must stay visible while it plays, so the stage splits into two smaller videos for the length of a YouTube-to-YouTube transition.
+12. **Guest votes are counted per network address.** Phones that reach the Mac through one shared address (rare on home Wi-Fi, possible on some venue networks) share one vote per song.
+13. **Vibration is Android only.** iPhones don't support the Vibration API, so a tap there only flashes.
+14. **Get music back can't hear the room.** It checks everything inside the browser, but not the Mac's own volume, the output device, or the speakers. The watchdog notices a song whose clock stops, not one playing into a muted Mac.
+15. **No offline page for the phone app.** Service workers need HTTPS and phones use plain http, so opening the home-screen remote while the server is off shows the browser's error page.
+16. **The DJ code lasts until it's replaced.** It survives restarts on purpose (for the home-screen remote), so a leaked DJ link keeps working until someone presses New DJ code.
+17. **Music files don't move between booth windows.** When the booth moves to another window (or the booth page reloads), YouTube songs and downloads come back, but music files chosen from the Mac must be chosen again: only the window they were chosen in can read them.
 
 ## Important Boundary
 
@@ -370,6 +370,13 @@ Not verified yet: adding the remote to a real iPhone's and Android phone's home 
 How it was verified: 85 unit tests (6 new for the turn order). A new scripted test (40 checks): codes and refusals, the friend's own id without its address, every API route but YouTube search refused, the search limit, 18 kinds of DJ or guest command never reaching the booth, picks stamped and rebuilt (spoofed role, id, and voter ignored; name cleaned), bad ids dropped, the pick limit with a notice, requests still only to DJ phones, and New friends code signing friends out while the DJ stays. The guest (35), request (9), security (16), and home-screen (26) suites pass. In the browser with two friends on different addresses and a DJ phone: names, three picks then the limit, another friend's pick shown as taken, the fair order on the booth and both phones, Remove, Drop, turns moving on after a song, the Friends QR tab and its big-screen code, YouTube search (against a stand-in API) adding a video as a friend's turn, and no console errors.
 
 Not verified yet: real phones, and four friends picking at once during a real party.
+
+**Done on 2026-10-10: one booth at a time.** The owner had the booth open in Chrome and in Claude's in-app browser at once, and both played (every phone command reached every booth window).
+
+- **Server:** one booth socket is active. Commands, downloads, and request lists go only to it, and only its `display:state` and `display:requests` count. Another booth window gets `booth:standby`; "Use this window as the booth" sends `booth:takeover`. Phones count only the active booth, so closing it shows "The booth isn't open" instead of handing the music to another window by itself.
+- **Booth:** a standby window stops both decks (YouTube too), can't be dismissed, and sends nothing. The tab remembers being the booth (session storage), so a reload or a server restart gives it its place back (`wasActive` in the handshake). A window that becomes the booth first gets back the YouTube songs from the server's copy of the queue.
+
+How it was verified: 85 unit tests. A new scripted test (18 checks): the first window plays and the second waits; phones count one booth; commands reach only the playing one; a standby window can't change what phones see; takeover moves the booth and the commands; phones can't take over; closing the booth leaves none (and no crash); after a restart, the window that was the booth gets its place back. The friends (40), guest (35), request (9), security (16), and home-screen (26) suites pass. In the browser with two booth windows: the second showed the standby screen, Use this window moved the booth and brought back 2 YouTube songs, the first went quiet on standby, and reloading the booth kept its place.
 
 Next in the backlog: item 7, Queue Sections.
 

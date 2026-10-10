@@ -84,6 +84,8 @@ If someone asks for a song you do not have, use Find Music. Open audio searches 
 
 ## Recovery Moves
 
+If a booth window says **The booth is open in another window**, the booth is already open somewhere else (another browser or tab). Use only one: close the extra one, or press **Use this window as the booth** where you want the music.
+
 If audio stops:
 
 1. Press **Get music back** on the Mac or your phone, and read what it says. If the button is pulsing, the booth already noticed the song stopped moving.
