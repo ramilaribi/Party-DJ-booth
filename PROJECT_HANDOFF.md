@@ -44,6 +44,7 @@ Built and verified:
 - Socket.IO realtime sync between Mac and phone.
 - QR codes for the DJ remote and for guests (vote and request only).
 - Home-screen phone remote that stays paired across restarts (added 2026-10-10, see below).
+- Friends' code: friends add songs in fair turns (added 2026-10-10, see below).
 - Local file and folder audio import.
 - Browser audio playback with two-deck crossfade.
 - Canvas visualizer.
@@ -359,6 +360,16 @@ The 35 guest, 9 request, and 16 security checks still pass. In the browser, at p
 - no console errors
 
 Not verified yet: adding the remote to a real iPhone's and Android phone's home screen, and how each opens it.
+
+**Done on 2026-10-10: friends share music in turns (asked for by the owner).** At a party of about four friends, the owner wanted everyone to add music, but in an organized way, not by asking the DJ or holding the full remote.
+
+- **Friends code:** a third QR tab, saved with the DJ code and replaced with **New friends code**. Friends type their name once, search YouTube (**Add to my turns**) or **Pick** a song from the queue, keep up to 3 waiting, and can **Remove** their own. They can vote, but not skip, pause, change the volume, download, or import playlists.
+- **Fair turns:** `public/turns.js` orders the picks round and round (whoever waited longest since their last song goes next). Order of play: the DJ's Up next, then friends' turns, then Auto DJ. The booth shows the turns above the queue, each row shows "Name · turn N", and the DJ can **Drop pick** on the booth or phone.
+- **Server:** `friendCommand()` rebuilds friends' commands and stamps who sent them; friends may search YouTube at 6 searches a minute and pick 12 times a minute. The booth's QR card goes to Friends (or the last public tab used) once the DJ phone pairs.
+
+How it was verified: 85 unit tests (6 new for the turn order). A new scripted test (40 checks): codes and refusals, the friend's own id without its address, every API route but YouTube search refused, the search limit, 18 kinds of DJ or guest command never reaching the booth, picks stamped and rebuilt (spoofed role, id, and voter ignored; name cleaned), bad ids dropped, the pick limit with a notice, requests still only to DJ phones, and New friends code signing friends out while the DJ stays. The guest (35), request (9), security (16), and home-screen (26) suites pass. In the browser with two friends on different addresses and a DJ phone: names, three picks then the limit, another friend's pick shown as taken, the fair order on the booth and both phones, Remove, Drop, turns moving on after a song, the Friends QR tab and its big-screen code, YouTube search (against a stand-in API) adding a video as a friend's turn, and no console errors.
+
+Not verified yet: real phones, and four friends picking at once during a real party.
 
 Next in the backlog: item 7, Queue Sections.
 

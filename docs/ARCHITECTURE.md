@@ -79,7 +79,7 @@ The server works out the display, phone, and guest counts by counting live socke
 
 ## Access Control
 
-The server trusts three kinds of clients.
+The server trusts four kinds of clients.
 
 **The booth** is a browser on this Mac at `localhost`. A request counts as the booth only when all three hold:
 
@@ -89,22 +89,25 @@ The server trusts three kinds of clients.
 
 **A paired phone** carries the session code from the QR link: in the Socket.IO handshake (`auth.session`) and in the `X-Party-Session` header on API calls. The code is 6 random bytes (`crypto.randomBytes`), compared in constant time. It's saved in `.party-session.json` (gitignored, mode 600) so a home-screen remote stays paired across restarts. `POST /api/session/new-code` (booth only) replaces it and disconnects every socket in the `remotes` room; the phones' retry is refused. The `Origin` check applies here too.
 
-**A guest** carries the guest code, a second 6-byte code made the same way. It is only accepted with the `guest` role, so it can't open a DJ remote, and the API routes don't accept it at all.
+**A friend** carries the friends code, saved next to the DJ code and replaced with **New friends code**. It's only accepted with the `friend` role, and of the API routes it opens only YouTube search, at 6 searches a minute per phone.
 
-| Route or event | Booth | Paired phone | Guest | Anyone else |
-| --- | --- | --- | --- | --- |
-| Static page files | yes | yes | yes | yes |
-| Socket as `display`, `display:state` | yes | no | no | no |
-| Socket as `remote`, any `remote:command` | yes | yes | no | no |
-| Socket as `guest`, `remote:command` vote / unvote / request | yes | no | yes | no |
-| `GET /api/search`, `POST /api/download` | yes | yes | no | no |
-| `GET /api/youtube/search`, `GET /api/youtube/playlist` | yes | yes | no | no |
-| `display:requests` (send the request list) | yes | no | no | no |
-| `requests` (receive the request list) | no | yes | no | no |
-| `GET /api/session` (QR codes and session code) | yes | no | no | no |
-| `POST /api/session/new-code` | yes | no | no | no |
-| `GET /manifest.webmanifest`, icons | yes | yes | yes | yes |
-| `GET /api/downloads`, `/music/*` | yes | no | no | no |
+**A guest** carries the guest code, a third 6-byte code, new on every start. It is only accepted with the `guest` role, so it can't open a DJ remote, and the API routes don't accept it at all.
+
+| Route or event | Booth | Paired phone | Friend | Guest | Anyone else |
+| --- | --- | --- | --- | --- | --- |
+| Static page files | yes | yes | yes | yes | yes |
+| Socket as `display`, `display:state` | yes | no | no | no | no |
+| Socket as `remote`, any `remote:command` | yes | yes | no | no | no |
+| Socket as `friend`, `remote:command` vote / unvote / pickYouTube / pickTrack / unpick | yes | no | yes | no | no |
+| Socket as `guest`, `remote:command` vote / unvote / request | yes | no | no | yes | no |
+| `GET /api/youtube/search` | yes | yes | yes | no | no |
+| `GET /api/search`, `POST /api/download`, `GET /api/youtube/playlist` | yes | yes | no | no | no |
+| `display:requests` (send the request list) | yes | no | no | no | no |
+| `requests` (receive the request list) | no | yes | no | no | no |
+| `GET /api/session` (QR codes and session code) | yes | no | no | no | no |
+| `POST /api/session/new-code` | yes | no | no | no | no |
+| `GET /manifest.webmanifest`, icons | yes | yes | yes | yes | yes |
+| `GET /api/downloads`, `/music/*` | yes | no | no | no | no |
 
 Refused sockets get a `not-authorized` connect error, which the page turns into a plain message. Refused API calls get HTTP 403.
 
@@ -264,6 +267,13 @@ The phone remote is a home-screen web app, not a full PWA:
 - **No service worker.** Service workers and Chrome's install prompt need a secure context, and phones reach the booth over `http://<lan-ip>`. Without one, the app can't show its own page when the server is down. The remote listens for `beforeinstallprompt` anyway and shows an Install button if a browser offers it.
 - **Install card.** Shown on the DJ remote unless it's running standalone (`display-mode: standalone` or `navigator.standalone`) or was dismissed. The steps are picked from the user agent; Android is checked before the iPad test, because iPads report themselves as Macs.
 
+## Friends' Turns
+
+- **Commands.** `friendCommand()` in `server.js` lets through `vote`, `unvote`, `pickYouTube`, `pickTrack`, and `unpick`, rebuilt from checked fields (a YouTube video becomes `{ videoId, title, channel, duration }`). It stamps `role`, `voter` (the address), `friendId`, and `name` (20 characters: letters, numbers, emoji, a little punctuation). Each address gets 12 picks a minute.
+- **Friend ids.** `friendId` is a hash of the friends code and the phone's address, so it stays the same across reconnects without showing other phones the address. The server sends each friend its own id (`friend:me`), so the phone can mark its own picks in the turns everyone sees.
+- **Booth.** `booth.picks` holds `{ trackId, friendId, at }`, at most 3 per friend (`pickLimit`). `turnOrder()` in `public/turns.js` orders them: the friend who has waited longest since their last song goes first (`booth.lastTurn`), ties to whoever picked first, and each friend's picks keep their order. `chooseNextIndex()` takes the DJ's Up next first, then the turns, then Auto DJ. `rememberPlay()` removes a pick when it starts and stamps that friend's turn. Picks of unplayable tracks are skipped.
+- **Phones.** The state carries `turns` (track id, friend id, name) in play order. Friend phones show them with Remove on their own, a Pick button per queue row, and YouTube results with Add to my turns. DJ phones and the booth show the turns with Drop. Friends' search card is YouTube only, without Add all or playlist import.
+
 ## Get Music Back
 
 `recoverMusic()` runs `runRecovery()` and turns what it did into one report. The steps only touch what's wrong:
@@ -284,7 +294,7 @@ The phone remote is a home-screen web app, not a full PWA:
 
 ## Guests
 
-**Commands.** `guestCommand()` in `server.js` drops anything that isn't `vote`, `unvote`, or `request`, and builds a new command from checked fields: a track id that looks like one, or request text with control and right-to-left override characters removed, capped at 100 characters. The server adds `role` and `voter` after everything else, so a command can't claim to come from the DJ or from another phone. The voter is the phone's network address. Each address gets 30 vote taps and 3 requests per sliding minute; past that, the phone gets a `guest:notice` and the command is dropped. Invalid commands are dropped before they count.
+**Commands.** `guestCommand()` in `server.js` drops anything that isn't `vote`, `unvote`, or `request`, and builds a new command from checked fields: a track id that looks like one, or request text with control and right-to-left override characters removed, capped at 100 characters. The server adds `role` and `voter` after everything else, so a command can't claim to come from the DJ or from another phone. The voter is the phone's network address. Each address gets 30 vote taps and 3 requests per sliding minute; past that, the phone gets a `phone:notice` and the command is dropped. Invalid commands are dropped before they count.
 
 **Votes.** The booth keeps a `voters` set on each track. A guest vote counts only if that voter isn't in the set yet, and `unvote` removes it again. DJ votes (from the booth or the DJ remote) always count. The guest phone keeps its own voted track ids in local storage, tagged with the guest code, so the buttons survive a reload and start fresh after a server restart.
 
@@ -362,6 +372,10 @@ Playlist files are not stored permanently. You choose them again when you start 
 `public/voice.js`
 
 - Parses voice commands, matches song requests against the queue, and keys guest requests so duplicates merge.
+
+`public/turns.js`
+
+- Orders friends' picks into fair turns.
 
 `public/styles.css`
 

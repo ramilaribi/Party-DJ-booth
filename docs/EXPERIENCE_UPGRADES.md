@@ -165,6 +165,10 @@ Why it helps:
 
 - Makes the remote feel like a personal phone app without native app distribution.
 
+## Extra: Friends Share Music In Turns
+
+**Status: done (2026-10-10), asked for by the owner.** A third QR code for friends: they add songs from YouTube or the queue, up to 3 each, and the songs play in fair turns. Only the DJ can skip, pause, or change the volume. See Friends: Share Music In Turns in the README.
+
 ## 7. Queue Sections
 
 Split the queue into clearer party flow.

@@ -26,7 +26,7 @@ http://localhost:4242
 10. Scan the QR code with your phone. If the remote isn't on your home screen yet, add it now (the remote shows how); it stays paired for every party until you press **New DJ code**.
 11. If you plan to use YouTube, check the terminal says `YouTube search: on`. Queue the YouTube songs you already know you want.
 12. Press **Sound check** under the QR code and fix anything that isn't green. Press **Keep awake** there so the Mac doesn't sleep.
-13. Check the QR card now shows **Guests** (it switches by itself once your phone is paired). That's the code to share. If you have a TV, press **Show big for guests**.
+13. Check the QR card switched away from your DJ code once your phone paired. Share **Friends** with the people adding music with you (they type their name once), and **Guests** with everyone else. If you have a TV, press **Show big**.
 
 ## Sound Check
 
@@ -75,6 +75,8 @@ Before the party, queue a few styles in one go: search "raï" or an artist and p
 Use voice when your hands are busy: "next", "louder", "more energy", or "play" and a song name. Speak close to the microphone. A loud room makes the Mac's built-in mic guess wrong, and the phone's keyboard mic held near your mouth works better.
 
 Use votes as a signal, not a command. If a song gets votes but would kill the room, leave it for later.
+
+Friends' songs play in turns, shown above the queue on the Mac. Your own **Play next** still goes first; **Drop pick** removes one that doesn't fit the moment.
 
 Check **Song requests** on the Mac or your phone now and then. A request that's already in your queue has **Play next**; for the rest, **Search** finds it. Press **Done** when you've dealt with one. If requests get silly, turn off **Take song requests**. Guests can still vote.
 

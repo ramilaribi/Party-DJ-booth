@@ -5,6 +5,7 @@ Party DJ Booth is a local web app for a house party setup:
 - Your Mac is the main music player and visual booth.
 - Your phone is the DJ remote, paired by scanning a QR code.
 - Your playlist stays local on the Mac.
+- Friends scan the Friends QR code to add songs from their phones, and everyone's songs play in fair turns.
 - Guests scan their own QR code to vote for songs and send requests, without getting control of the booth.
 
 The app does not upload your music anywhere. The browser reads the audio files you choose during the session. Search downloads are saved locally on the Mac from open audio sources.
@@ -35,7 +36,11 @@ On the Mac screen, choose your audio files or a music folder. Then scan the QR c
 
 The QR link carries a session code that pairs your phone with the booth. The DJ code stays the same when the server restarts, so your phone stays paired, and you can [put the remote on your home screen](#phone-app). **New DJ code** on the booth replaces it and signs every DJ phone out.
 
-The QR card has two codes: **DJ remote** for you, with full control, and **Guests** for everyone else, who can only vote and ask for songs. See [Guests: Votes And Requests](#guests-votes-and-requests).
+The QR card has three codes:
+
+- **DJ remote**, for you: full control.
+- **Friends**, for your crew: they add songs from their phones, in turns. See [Friends: Share Music In Turns](#friends-share-music-in-turns).
+- **Guests**, for everyone else: vote and ask for songs. See [Guests: Votes And Requests](#guests-votes-and-requests).
 
 > **Important:** press Play on the Mac once after loading music. Browsers require one local click before a page can play audio. After that, the phone remote can control the booth.
 
@@ -57,7 +62,8 @@ The Mac booth has:
 - Queue with Play now, Play next, voting, and energy tagging.
 - A Sound check that walks you through setup before guests arrive.
 - A **Get music back** button that finds out why the music stopped and fixes it.
-- Two QR codes: the DJ remote (full control) and a guest pass (vote and request only), with a full-screen guest code for a TV.
+- Three QR codes: the DJ remote (full control), friends (add songs in turns), and guests (vote and request only), with a full-screen code for a TV.
+- Friends' turns: everyone's songs play round and round, shown on the booth and every phone.
 - A song request inbox that collects guests' requests and spots songs already in your queue.
 
 The phone remote has:
@@ -75,6 +81,13 @@ The phone remote has:
 - A banner when the phone can't control the booth, saying why (see [Phone Cannot Connect](#phone-cannot-connect)).
 - **Get music back**, which runs the booth's fix from your phone.
 - A card that shows how to put the remote on your home screen, until you add it or press Not now.
+
+The friend view has:
+
+- Now playing, with progress and the next song.
+- Your name, and the turns: whose songs are coming, in order, with **Remove** on yours.
+- YouTube search with **Add to my turns**.
+- The queue, with **Pick** (add a song that's already there to your turns) and one **Vote** per song.
 
 The guest view has:
 
@@ -95,7 +108,7 @@ The guest view has:
 9. Press **Sound check** (under the QR code) and work through anything that isn't green.
 10. Put the Mac browser in full screen.
 11. Use the phone as the booth controller.
-12. Let guests scan the **Guests** QR code. The card switches to it by itself once your phone is paired. Press **Show big for guests** to fill the screen with it.
+12. Let friends scan the **Friends** QR code, and other guests the **Guests** one. The card switches away from your DJ code by itself once your phone is paired. **Show big** fills the screen with the code.
 
 For a full checklist, see [docs/WEEKEND_RUNBOOK.md](docs/WEEKEND_RUNBOOK.md).
 
@@ -133,9 +146,23 @@ The DJ remote can live on your phone's home screen like an app, with its own ico
 - **iPhone:** open the remote from the QR code in Safari, tap **Share**, then **Add to Home Screen**. It opens full screen, without Safari's bars.
 - **Android:** open the remote in Chrome, tap the **⋮** menu, then **Add to Home screen**.
 
-The remote shows these steps itself until it's added. The icon keeps working across server restarts because the DJ code is saved on the Mac (in `.party-session.json`, which is gitignored). Press **New DJ code** on the booth's QR card if a phone is lost or someone else got the link: every DJ phone is signed out at once, and you scan the new code. Guests don't need the app, and their code is still new every time the server starts.
+The remote shows these steps itself until it's added, and friends can add theirs the same way. The icon keeps working across server restarts because the DJ and friends' codes are saved on the Mac (in `.party-session.json`, which is gitignored). Press **New DJ code** (or **New friends code**) on the booth's QR card if a phone is lost or someone else got the link: every phone with that code is signed out at once and scans the new one. Guests don't need the app, and their code is still new every time the server starts.
 
 What it can't do: the Mac's server still has to be running on the same Wi-Fi. Phones reach the booth over plain `http`, and browsers only allow offline caching and their own Install buttons on `https`. So opening the icon while the server is off shows the browser's "can't connect" page, not the remote's banner. Once the remote is open, the banner explains any drop.
+
+## Friends: Share Music In Turns
+
+For a party of friends who all want to play their music, without a free-for-all.
+
+**Joining:** pick the **Friends** tab on the QR card (or **Show big for friends**). Each friend scans it on the same Wi-Fi, types their name once, and can add the remote to their home screen.
+
+**Adding songs:** search YouTube and tap **Add to my turns**, or tap **Pick** on a song already in the queue (your own music files on the Mac included). Each friend can have up to 3 songs waiting, and can **Remove** their own.
+
+**Turns:** songs play round and round, one per friend. The friend who has waited longest since their last song goes next, so if Sami adds three songs and Ines adds one later, the order is Sami, Ines, Sami, Sami. The turns show on the booth (above the queue) and on every phone, and each queue row says whose turn it is ("Sami · turn 2").
+
+**Who decides:** your own **Play next** and **Play now** still come first, and Auto DJ fills in when nobody has a song waiting. You can **Drop pick** on the booth or your phone. Friends can't skip, pause, or change the volume, and the server refuses those commands, not just the buttons.
+
+**Limits:** each friend's phone can make 12 picks and 6 YouTube searches a minute. Every search uses 100 of the API key's 10,000 free daily units, so four friends searching a lot can use up the day's searches (see [YouTube Search And Play](#youtube-search-and-play)). Friends can't download open audio or import playlists; that stays with you.
 
 ## Guests: Votes And Requests
 
@@ -355,7 +382,7 @@ The phone shows a banner at the top when it can't control the booth, and dims it
 | --- | --- |
 | **Reconnecting to the booth…** | The phone lost the server, often a Wi-Fi drop. It reconnects by itself. |
 | **The booth isn't open** | The server is fine, but the booth page on the Mac is closed. Open `http://localhost:4242` on the Mac. |
-| **This link is out of date** | Someone made a new DJ code on the booth (for guests: the server restarted). Scan the QR code again. |
+| **This link is out of date** | Someone made a new DJ or friends code on the booth (for guests: the server restarted). Scan the QR code again. |
 
 Try these checks:
 
@@ -369,6 +396,7 @@ Try these checks:
 ## Network Safety
 
 - **Phones need the QR code.** The remote link carries a random session code. Devices on the Wi-Fi without it cannot control the booth, search, download, or read your downloaded files. The code is kept across restarts in `.party-session.json` (readable only by your Mac user), and **New DJ code** replaces it.
+- **Friends get their own code.** It only allows adding songs to their turns, taking their own back, voting, and YouTube search. Like the DJ code, it's kept across restarts until **New friends code**.
 - **Guests get a separate code.** The guest link carries a different random code that only allows voting and song requests. The server rebuilds every guest command from checked fields, limits how often each phone can send them, and delivers commands only to the booth, so phones never see each other's.
 - **The booth only runs on the Mac.** Open it at `http://localhost:4242`. Opening the booth from another device, or through the Mac's network address, shows **Open the booth on the Mac**.
 - **Only the booth sets what is playing.** Phones send commands such as Next or Vote, and the booth decides.
@@ -384,7 +412,7 @@ Anyone with the **DJ remote** QR code or link can control the booth until you pr
 | `npm start`     | Runs the server on port 4242.              |
 | `npm run dev`   | Runs the server and restarts on changes.   |
 | `npm run check` | Syntax-checks the server and browser code. |
-| `npm test`      | Runs the voice and mixing tests.           |
+| `npm test`      | Runs the voice, mixing, and turns tests.   |
 | `npm run icons` | Redraws the home-screen icons.             |
 
 Use another port with `PORT=5000 npm start`.
@@ -398,10 +426,12 @@ public/styles.css         Visual design and responsive layout
 public/app.js             Player, queue, mixer, Auto DJ, visualizer, voice, remote logic
 public/mixing.js          BPM detection, beat matching, crossfader and filter curves
 public/voice.js           Voice command parser and song matching
+public/turns.js           Friends' turn order
 public/icon-*.png         Home-screen icons (made by scripts/make-icons.mjs)
 scripts/make-icons.mjs    Draws the icons from the favicon's shapes
 test/mixing.test.js       Tests for the mixing maths and BPM detection
 test/voice.test.js        Tests for the voice command parser
+test/turns.test.js        Tests for the friends' turn order
 docs/WEEKEND_RUNBOOK.md   Practical party checklist
 docs/ARCHITECTURE.md      Technical structure
 PROJECT_HANDOFF.md        Project status, known issues, and next steps
