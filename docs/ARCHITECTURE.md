@@ -73,7 +73,7 @@ YouTube tracks are streamed, never stored. The booth plays them through YouTube'
 8. Mac handles commands and rebroadcasts updated state.
 9. Mac sends guests' song requests with `display:requests`. The server keeps the latest list and passes it to DJ phones only (the `remotes` room) as `requests`, and sends it to each DJ phone when it connects.
 
-Socket.IO resends the handshake on every reconnect, so after a Wi-Fi drop the server checks the role again and counts the device correctly. After a server restart the session code is new, so phones with the old link are refused and show **Scan the QR code again**.
+Socket.IO resends the handshake on every reconnect, so after a Wi-Fi drop the server checks the role again and counts the device correctly. The DJ code survives server restarts, so DJ phones reconnect on their own. The guest code is new after a restart, and after **New DJ code** the DJ code is too; phones with an old link are refused and show **This link is out of date**.
 
 The server works out the display, phone, and guest counts by counting live sockets by role each time a socket connects or disconnects. It then sends them out as a `presence` event. Recounting instead of keeping running totals means reconnects cannot push the counts out of sync.
 
@@ -87,7 +87,7 @@ The server trusts three kinds of clients.
 - Its `Host` header is `localhost`, `127.0.0.1`, or `[::1]`. This stops a DNS-rebinding web page, which reaches the server from the Mac but under its own host name, from posing as the booth.
 - Its `Origin` header, if any, matches the `Host`. Browsers send `Origin` on cross-site requests and on every WebSocket handshake. CORS does not cover WebSockets, so this check is what keeps other websites out.
 
-**A paired phone** carries the session code from the QR link: in the Socket.IO handshake (`auth.session`) and in the `X-Party-Session` header on API calls. The code is 6 random bytes (`crypto.randomBytes`), regenerated on every server start, and compared in constant time. The `Origin` check applies here too.
+**A paired phone** carries the session code from the QR link: in the Socket.IO handshake (`auth.session`) and in the `X-Party-Session` header on API calls. The code is 6 random bytes (`crypto.randomBytes`), compared in constant time. It's saved in `.party-session.json` (gitignored, mode 600) so a home-screen remote stays paired across restarts. `POST /api/session/new-code` (booth only) replaces it and disconnects every socket in the `remotes` room; the phones' retry is refused. The `Origin` check applies here too.
 
 **A guest** carries the guest code, a second 6-byte code made the same way. It is only accepted with the `guest` role, so it can't open a DJ remote, and the API routes don't accept it at all.
 
@@ -102,6 +102,8 @@ The server trusts three kinds of clients.
 | `display:requests` (send the request list) | yes | no | no | no |
 | `requests` (receive the request list) | no | yes | no | no |
 | `GET /api/session` (QR codes and session code) | yes | no | no | no |
+| `POST /api/session/new-code` | yes | no | no | no |
+| `GET /manifest.webmanifest`, icons | yes | yes | yes | yes |
 | `GET /api/downloads`, `/music/*` | yes | no | no | no |
 
 Refused sockets get a `not-authorized` connect error, which the page turns into a plain message. Refused API calls get HTTP 403.
@@ -252,6 +254,16 @@ Phone: keyboard dictation -> voice box -> remote:command {type: "voice", text} -
 
 `soundChecks()` builds the checklist from state the booth already has: the socket, `audioContext.state`, the queue, the master volume, the phone count from `presence`, `sessionInfo` flags (YouTube search on from `/api/session`, a YouTube player reaching PLAYING, a voice command parsed), the screen wake lock (`navigator.wakeLock`, taken again on `visibilitychange` because browsers release it when the page hides), and day-stamped confirmations in local storage. `renderSoundCheck()` runs with every booth render and keeps the button's "n to do" count current.
 
+## Phone App
+
+The phone remote is a home-screen web app, not a full PWA:
+
+- **Manifest.** `GET /manifest.webmanifest` is built per request. A phone points its `<link rel="manifest">` at `?remote=1&session=<code>` (or `?guest=1…`), and the manifest's `start_url` carries that link back, so the saved icon opens the remote already paired. iOS keeps home-screen apps' storage apart from Safari's, so the code has to travel in the URL, not local storage. A session with anything but base64url characters gets the booth's plain manifest, which keeps the start URL on this site.
+- **Icons.** `scripts/make-icons.mjs` draws `icon-192.png`, `icon-512.png`, and `apple-touch-icon.png` from the favicon's shapes, full-bleed with the design inside the maskable safe zone, using only `node:zlib`.
+- **iPhone.** `apple-mobile-web-app-capable` and a black status bar make the saved icon open full screen; `viewport-fit=cover` and the safe-area insets keep the bottom bar clear of the home indicator.
+- **No service worker.** Service workers and Chrome's install prompt need a secure context, and phones reach the booth over `http://<lan-ip>`. Without one, the app can't show its own page when the server is down. The remote listens for `beforeinstallprompt` anyway and shows an Install button if a browser offers it.
+- **Install card.** Shown on the DJ remote unless it's running standalone (`display-mode: standalone` or `navigator.standalone`) or was dismissed. The steps are picked from the user agent; Android is checked before the iPad test, because iPads report themselves as Macs.
+
 ## Get Music Back
 
 `recoverMusic()` runs `runRecovery()` and turns what it did into one report. The steps only touch what's wrong:
@@ -300,6 +312,7 @@ Local browser storage keeps:
 
 - mix mode (Auto or Manual) and the Beat match setting
 - whether guests can send song requests
+- on the phone: whether the install card was dismissed
 - each track's detected BPM and beat offset
 - master volume
 - energy setting
@@ -319,7 +332,8 @@ Playlist files are not stored permanently. You choose them again when you start 
 
 - Hosts the app.
 - Prints the Mac, phone, and guest URLs.
-- Generates the DJ remote and guest QR codes.
+- Generates the DJ remote and guest QR codes, keeps the DJ code in `.party-session.json`, and replaces it on request.
+- Serves the home-screen manifest for each phone's link.
 - Searches Internet Archive open audio collections.
 - Searches YouTube with the API key from `.env`, so the key never reaches a browser.
 - Downloads selected audio files into `music-downloads/`.

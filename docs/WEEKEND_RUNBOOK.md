@@ -23,7 +23,7 @@ http://localhost:4242
 7. Load the music folder.
 8. Search and download any extra open-audio tracks you want ready.
 9. Press Play once on the Mac to unlock browser audio.
-10. Scan the QR code with your phone.
+10. Scan the QR code with your phone. If the remote isn't on your home screen yet, add it now (the remote shows how); it stays paired for every party until you press **New DJ code**.
 11. If you plan to use YouTube, check the terminal says `YouTube search: on`. Queue the YouTube songs you already know you want.
 12. Press **Sound check** under the QR code and fix anything that isn't green. Press **Keep awake** there so the Mac doesn't sleep.
 13. Check the QR card now shows **Guests** (it switches by itself once your phone is paired). That's the code to share. If you have a TV, press **Show big for guests**.
@@ -97,10 +97,10 @@ If a YouTube song won't play:
 
 If the phone remote disconnects:
 
-The banner at the top of the phone says why: **Reconnecting** (Wi-Fi), **The booth isn't open** (the Mac page closed), or **This link is out of date** (server restarted). Taps aren't sent while it shows, so nothing fires late.
+The banner at the top of the phone says why: **Reconnecting** (Wi-Fi), **The booth isn't open** (the Mac page closed), or **This link is out of date** (a new DJ code was made). Taps aren't sent while it shows, so nothing fires late.
 
 1. Keep music playing on the Mac.
-2. Re-scan the QR code. After a server restart this is required, because the session code in the link changes. Guests need to scan the new **Guests** code too.
+2. Your remote reconnects by itself after a server restart. Re-scan only if it says the link is out of date. Guests need to scan the new **Guests** code after a restart.
 3. Check same Wi-Fi.
 
 If Wi-Fi blocks the phone:

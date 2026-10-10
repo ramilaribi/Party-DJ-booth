@@ -9,7 +9,7 @@ Use this as the working list for making Party DJ Booth more useful during a real
 3. Guest Vote QR (done 2026-10-10)
 4. Better Phone Remote (done 2026-10-10)
 5. Party Recovery Button (done 2026-10-10)
-6. PWA Install Mode
+6. PWA Install Mode (done 2026-10-10)
 7. Queue Sections
 8. Smart DJ Suggestions
 9. Theme / Venue Modes
@@ -142,6 +142,8 @@ Why it helps:
 - A party failure should have one visible recovery move, not a debugging session.
 
 ## 6. PWA Install Mode
+
+**Status: done (2026-10-10), as a home-screen web app.** A manifest that carries the phone's link, icons, iPhone full-screen mode, an install card with per-phone steps, and a DJ code that survives restarts (with **New DJ code** to revoke it). There's no service worker and no second QR code: service workers need HTTPS, and the remote explains installing itself. See Phone App in the README.
 
 Make the phone remote installable from the browser.
 

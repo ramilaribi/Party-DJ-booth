@@ -34,7 +34,7 @@ Current phone remote URL format:
 http://<mac-lan-ip>:4242/?remote=1&session=<code>
 ```
 
-The session code is random and changes every time the server starts. The QR code on the booth and the terminal output always show the current link.
+The DJ code is random, saved in `.party-session.json`, and kept across restarts so a home-screen remote stays paired; **New DJ code** on the booth replaces it. The guest code is new on every start. The QR code on the booth and the terminal output always show the current links.
 
 ## Current Status
 
@@ -43,6 +43,7 @@ Built and verified:
 - Local web server with Express.
 - Socket.IO realtime sync between Mac and phone.
 - QR codes for the DJ remote and for guests (vote and request only).
+- Home-screen phone remote that stays paired across restarts (added 2026-10-10, see below).
 - Local file and folder audio import.
 - Browser audio playback with two-deck crossfade.
 - Canvas visualizer.
@@ -100,19 +101,20 @@ Found in the 2026-10-09 code review and not fixed yet, most important first:
 1. **Large libraries are slow.** Each imported file triggers a full queue re-render and a full playlist broadcast. The whole playlist is also resent every 700 ms. (Phones now skip redrawing the queue when nothing in it changed.)
 2. **Two booth tabs both play.** Every remote command reaches every open booth tab.
 3. **Download leftovers.** A failed download leaves a `.download` temp file. Parallel downloads of the same file share one temp path.
-4. **Pairing ends when the server restarts.** The session code is regenerated on every start, so phones must scan the QR code again. This is safer, but an installed PWA would need a way to keep or renew pairing.
-5. **YouTube decks have no effects.** YouTube's audio never reaches Web Audio, so a YouTube deck has no EQ, filter, tempo, BPM, or beat matching, and transitions from it fall back to a crossfade.
-6. **No visualizer or EQ on YouTube tracks.** Their audio stays inside YouTube's cross-origin player and can't reach Web Audio.
-7. **A YouTube start can't be retried mid-transition.** A video that times out while starting is skipped for this round and retried in the next one.
-8. **Voice is push-to-talk and English only.** There's no always-listening wake word yet, and the parser only knows English phrases. French commands would need a second pattern set and a language switch for the recognizer.
-9. **Chrome's speech recognition is online.** It sends audio to Google's servers and needs internet. Safari uses on-device macOS Dictation when it's enabled.
-10. **No loops yet.** They need an `AudioBufferSourceNode` playback engine instead of `<audio>` elements.
-11. **BPM detection assumes a steady tempo.** Songs with tempo changes, live drums, or no clear kick may get a wrong BPM or "no steady beat". Beat matching then lands off-beat, or is skipped.
-12. **Manual mix keeps matched tempos.** After Sync or an automatic fade in Manual mix, the deck stays at the matched tempo; only Auto mix eases back. A long Manual mix session can drift away from the songs' original tempos.
-13. **Two videos share the stage during a mix.** Each YouTube player must stay visible while it plays, so the stage splits into two smaller videos for the length of a YouTube-to-YouTube transition.
-14. **Guest votes are counted per network address.** Phones that reach the Mac through one shared address (rare on home Wi-Fi, possible on some venue networks) share one vote per song.
-15. **Vibration is Android only.** iPhones don't support the Vibration API, so a tap there only flashes.
-16. **Get music back can't hear the room.** It checks everything inside the browser, but not the Mac's own volume, the output device, or the speakers. The watchdog notices a song whose clock stops, not one playing into a muted Mac.
+4. **YouTube decks have no effects.** YouTube's audio never reaches Web Audio, so a YouTube deck has no EQ, filter, tempo, BPM, or beat matching, and transitions from it fall back to a crossfade.
+5. **No visualizer or EQ on YouTube tracks.** Their audio stays inside YouTube's cross-origin player and can't reach Web Audio.
+6. **A YouTube start can't be retried mid-transition.** A video that times out while starting is skipped for this round and retried in the next one.
+7. **Voice is push-to-talk and English only.** There's no always-listening wake word yet, and the parser only knows English phrases. French commands would need a second pattern set and a language switch for the recognizer.
+8. **Chrome's speech recognition is online.** It sends audio to Google's servers and needs internet. Safari uses on-device macOS Dictation when it's enabled.
+9. **No loops yet.** They need an `AudioBufferSourceNode` playback engine instead of `<audio>` elements.
+10. **BPM detection assumes a steady tempo.** Songs with tempo changes, live drums, or no clear kick may get a wrong BPM or "no steady beat". Beat matching then lands off-beat, or is skipped.
+11. **Manual mix keeps matched tempos.** After Sync or an automatic fade in Manual mix, the deck stays at the matched tempo; only Auto mix eases back. A long Manual mix session can drift away from the songs' original tempos.
+12. **Two videos share the stage during a mix.** Each YouTube player must stay visible while it plays, so the stage splits into two smaller videos for the length of a YouTube-to-YouTube transition.
+13. **Guest votes are counted per network address.** Phones that reach the Mac through one shared address (rare on home Wi-Fi, possible on some venue networks) share one vote per song.
+14. **Vibration is Android only.** iPhones don't support the Vibration API, so a tap there only flashes.
+15. **Get music back can't hear the room.** It checks everything inside the browser, but not the Mac's own volume, the output device, or the speakers. The watchdog notices a song whose clock stops, not one playing into a muted Mac.
+16. **No offline page for the phone app.** Service workers need HTTPS and phones use plain http, so opening the home-screen remote while the server is off shows the browser's error page.
+17. **The DJ code lasts until it's replaced.** It survives restarts on purpose (for the home-screen remote), so a leaked DJ link keeps working until someone presses New DJ code.
 
 ## Important Boundary
 
@@ -181,42 +183,18 @@ Local folder where downloaded open-audio tracks are saved. It is ignored by git.
 
 Local manifest for downloaded tracks. It is ignored by git.
 
-## Phone App / QR Download Idea
+## Phone App
 
-The QR codes open the phone remote and the guest page in the browser. Neither is a native phone app yet.
+The DJ remote is a home-screen web app (built 2026-10-10, see below), not a native app:
 
-The best next step is to make the phone remote a PWA, not a native app. A PWA can be opened from a QR code and installed to the phone home screen:
+- The DJ QR code still opens the live remote right away. The remote itself shows how to add it to the home screen, so there's no separate install QR code or `/install` page.
+- The saved icon opens `http://<mac-lan-ip>:4242/?remote=1&session=<code>`, already paired, and keeps working across restarts because the DJ code is saved.
+- It still needs the Mac server running on the same Wi-Fi.
 
-- QR 1: opens the live controller for the current party session.
-- QR 2: opens an install page for the phone app/PWA.
+Why not more:
 
-Recommended future behavior:
-
-1. Mac booth shows two QR codes:
-   - `Controller QR`
-   - `Install Phone App QR`
-2. Controller QR opens:
-
-```text
-http://<mac-lan-ip>:4242/?remote=1&session=<code>
-```
-
-3. Install QR opens:
-
-```text
-http://<mac-lan-ip>:4242/install
-```
-
-4. `/install` explains:
-   - On iPhone: Share -> Add to Home Screen.
-   - On Android: browser install prompt or Add to Home screen.
-5. The installed PWA still needs the Mac server running on the same Wi-Fi to control the booth.
-
-Important limitation:
-
-- iPhone cannot install a native app directly from a QR code unless it goes through the App Store, TestFlight, enterprise MDM, or Apple-approved distribution.
-- Android can install APKs from a QR link, but that creates security and trust friction.
-- PWA is the safest and fastest route for this project.
+- **Full PWA (service worker, offline page, Chrome's Install button):** needs HTTPS. Phones reach the booth over plain http on the LAN, and a self-signed certificate would show warnings and still block service workers. A local certificate authority (like mkcert) installed on each phone would work, but it's a lot of setup for a party.
+- **Native app:** iPhone can't install one from a QR code without the App Store, TestFlight, or MDM. Android can sideload an APK, but that adds trust friction.
 
 ## Recommended Next Dev Task
 
@@ -358,7 +336,31 @@ How it was verified: 79 unit tests (6 new voice phrases). The 35 guest checks (n
 
 Not verified yet: the "browser is blocking sound" path (the in-app browser allows autoplay, so audio was never locked), rebuilding a YouTube player that really got stuck, and the watchdog during a YouTube ad.
 
-Next in the backlog: item 6, PWA Install Mode.
+**Done on 2026-10-10: backlog item 6, PWA Install Mode (as a home-screen web app).**
+
+- **Saved DJ code:** `.party-session.json` (gitignored, mode 600) keeps the DJ code across restarts, so a home-screen remote stays paired. **New DJ code** on the booth's QR card (booth-only `POST /api/session/new-code`) replaces it and disconnects every DJ phone at once; their retry is refused and they show "This link is out of date". Guests still get a new code on every start.
+- **Manifest and icons:** `/manifest.webmanifest` is built per phone, with a `start_url` that carries its link. `scripts/make-icons.mjs` (`npm run icons`) draws 192, 512, and 180 px icons from the favicon's shapes. iPhone meta tags open the saved icon full screen.
+- **Install card:** on the DJ remote until it's added or dismissed, with iPhone or Android steps, and an Install button if a browser offers one.
+- **Not built:** a service worker and offline page (need HTTPS), and a second install QR code (the remote explains installing itself).
+
+How it was verified: 79 unit tests. A new scripted test (26 checks), which starts and restarts a scratch server:
+- the code file is created with mode 600, the DJ code survives a restart, and the guest code doesn't
+- a phone with the saved code reconnects, and last party's guest link is refused
+- only the booth can make a new code (Wi-Fi, DJ-code, and cross-site attempts get 403)
+- a new code is saved, signs paired phones out at once, refuses the old code, and accepts the new one
+- the manifest is served as `application/manifest+json`, opens the booth, a DJ remote, or a guest page as linked, and falls back to the booth for sessions with odd characters or `//evil.example`
+- all icons are served, and a damaged code file is replaced
+
+The 35 guest, 9 request, and 16 security checks still pass. In the browser, at phone size over the Mac's network address:
+- the phone's manifest link and paired start_url
+- Android steps on the install card (after fixing iPad detection that caught the emulated phone)
+- Not now staying dismissed after a reload
+- the booth's New DJ code: confirm, new QR, the phone signed out with the out-of-date banner, then pairing with the new code
+- no console errors
+
+Not verified yet: adding the remote to a real iPhone's and Android phone's home screen, and how each opens it.
+
+Next in the backlog: item 7, Queue Sections.
 
 For the current experience-upgrade backlog, see [docs/EXPERIENCE_UPGRADES.md](docs/EXPERIENCE_UPGRADES.md). Suggested order:
 

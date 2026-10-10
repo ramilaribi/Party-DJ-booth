@@ -33,7 +33,7 @@ http://localhost:4242
 
 On the Mac screen, choose your audio files or a music folder. Then scan the QR code with your phone while both devices are on the same Wi-Fi.
 
-The QR link carries a session code that pairs your phone with the booth. The code changes every time the server starts, so scan the QR code again after a restart.
+The QR link carries a session code that pairs your phone with the booth. The DJ code stays the same when the server restarts, so your phone stays paired, and you can [put the remote on your home screen](#phone-app). **New DJ code** on the booth replaces it and signs every DJ phone out.
 
 The QR card has two codes: **DJ remote** for you, with full control, and **Guests** for everyone else, who can only vote and ask for songs. See [Guests: Votes And Requests](#guests-votes-and-requests).
 
@@ -74,6 +74,7 @@ The phone remote has:
 - Queue browsing with Play now, Play next, and Vote. The song that's playing is marked Now playing.
 - A banner when the phone can't control the booth, saying why (see [Phone Cannot Connect](#phone-cannot-connect)).
 - **Get music back**, which runs the booth's fix from your phone.
+- A card that shows how to put the remote on your home screen, until you add it or press Not now.
 
 The guest view has:
 
@@ -125,6 +126,17 @@ Then it says what it fixed, or the one thing left for you, such as clicking the 
 
 The booth also watches for a stuck song. If the music should be playing but hasn't moved for 6 seconds (20 for YouTube, because ads hold the video's clock still), the button pulses on the Mac and on your phone. It never fixes anything until someone presses it.
 
+## Phone App
+
+The DJ remote can live on your phone's home screen like an app, with its own icon, already paired:
+
+- **iPhone:** open the remote from the QR code in Safari, tap **Share**, then **Add to Home Screen**. It opens full screen, without Safari's bars.
+- **Android:** open the remote in Chrome, tap the **⋮** menu, then **Add to Home screen**.
+
+The remote shows these steps itself until it's added. The icon keeps working across server restarts because the DJ code is saved on the Mac (in `.party-session.json`, which is gitignored). Press **New DJ code** on the booth's QR card if a phone is lost or someone else got the link: every DJ phone is signed out at once, and you scan the new code. Guests don't need the app, and their code is still new every time the server starts.
+
+What it can't do: the Mac's server still has to be running on the same Wi-Fi. Phones reach the booth over plain `http`, and browsers only allow offline caching and their own Install buttons on `https`. So opening the icon while the server is off shows the browser's "can't connect" page, not the remote's banner. Once the remote is open, the banner explains any drop.
+
 ## Guests: Votes And Requests
 
 Guests get their own QR code. They can join the party from their phones without being able to skip songs or touch the volume.
@@ -145,7 +157,7 @@ Guests' words only show on the Mac and your DJ phone. Guests' phones and the sta
 
 **Limits:** each guest phone can send 30 vote taps and 3 requests a minute. A phone is recognized by its network address, so it gets one vote per song however many browser tabs it opens.
 
-After a server restart, guests scan the new guest code, just like your remote.
+After a server restart, guests scan the new guest code. Your DJ remote stays paired.
 
 For a working list of future party-experience improvements, see
 [docs/EXPERIENCE_UPGRADES.md](docs/EXPERIENCE_UPGRADES.md).
@@ -343,27 +355,27 @@ The phone shows a banner at the top when it can't control the booth, and dims it
 | --- | --- |
 | **Reconnecting to the booth…** | The phone lost the server, often a Wi-Fi drop. It reconnects by itself. |
 | **The booth isn't open** | The server is fine, but the booth page on the Mac is closed. Open `http://localhost:4242` on the Mac. |
-| **This link is out of date** | The server restarted, so the code changed. Scan the QR code again. |
+| **This link is out of date** | Someone made a new DJ code on the booth (for guests: the server restarted). Scan the QR code again. |
 
 Try these checks:
 
 - Make sure phone and Mac are on the same Wi-Fi.
 - Use the exact phone link shown under the QR code. It includes the session code.
-- If the phone says **Scan the QR code again**, the server was restarted and the code changed. Scan the new QR code on the Mac. Guests scan the new **Guests** code.
+- If the phone says **Scan the QR code again**, a new DJ code was made on the booth. Scan the new QR code on the Mac. Guests see it after every server restart and scan the new **Guests** code.
 - Keep the server terminal open.
 - If macOS asks about accepting network connections, allow it.
 - If hotel, venue, or guest Wi-Fi blocks device-to-device traffic, use a personal hotspot or your own router.
 
 ## Network Safety
 
-- **Phones need the QR code.** The remote link carries a random session code. Devices on the Wi-Fi without it cannot control the booth, search, download, or read your downloaded files.
+- **Phones need the QR code.** The remote link carries a random session code. Devices on the Wi-Fi without it cannot control the booth, search, download, or read your downloaded files. The code is kept across restarts in `.party-session.json` (readable only by your Mac user), and **New DJ code** replaces it.
 - **Guests get a separate code.** The guest link carries a different random code that only allows voting and song requests. The server rebuilds every guest command from checked fields, limits how often each phone can send them, and delivers commands only to the booth, so phones never see each other's.
 - **The booth only runs on the Mac.** Open it at `http://localhost:4242`. Opening the booth from another device, or through the Mac's network address, shows **Open the booth on the Mac**.
 - **Only the booth sets what is playing.** Phones send commands such as Next or Vote, and the booth decides.
 - **Other websites are shut out.** A web page open in the Mac's browser cannot connect to the booth or read the session code.
 - **Your YouTube key stays on the Mac.** Phones and the booth page search through the server, so the key never reaches a browser.
 
-Anyone with the **DJ remote** QR code or link can control the booth until the server restarts, so give guests the **Guests** code instead. Run the booth on your own network or a personal hotspot, not on shared public Wi-Fi.
+Anyone with the **DJ remote** QR code or link can control the booth until you press **New DJ code**, so give guests the **Guests** code instead. Run the booth on your own network or a personal hotspot, not on shared public Wi-Fi.
 
 ## Development
 
@@ -373,6 +385,7 @@ Anyone with the **DJ remote** QR code or link can control the booth until the se
 | `npm run dev`   | Runs the server and restarts on changes.   |
 | `npm run check` | Syntax-checks the server and browser code. |
 | `npm test`      | Runs the voice and mixing tests.           |
+| `npm run icons` | Redraws the home-screen icons.             |
 
 Use another port with `PORT=5000 npm start`.
 
@@ -385,6 +398,8 @@ public/styles.css         Visual design and responsive layout
 public/app.js             Player, queue, mixer, Auto DJ, visualizer, voice, remote logic
 public/mixing.js          BPM detection, beat matching, crossfader and filter curves
 public/voice.js           Voice command parser and song matching
+public/icon-*.png         Home-screen icons (made by scripts/make-icons.mjs)
+scripts/make-icons.mjs    Draws the icons from the favicon's shapes
 test/mixing.test.js       Tests for the mixing maths and BPM detection
 test/voice.test.js        Tests for the voice command parser
 docs/WEEKEND_RUNBOOK.md   Practical party checklist
@@ -393,7 +408,7 @@ PROJECT_HANDOFF.md        Project status, known issues, and next steps
 .env.example              Template for .env (YouTube API key)
 ```
 
-Downloaded tracks (`music-downloads/`), their manifest (`.music-library.json`), and your `.env` stay on the Mac and are not committed.
+Downloaded tracks (`music-downloads/`), their manifest (`.music-library.json`), the saved DJ code (`.party-session.json`), and your `.env` stay on the Mac and are not committed.
 
 ## Stop the App
 
