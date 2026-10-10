@@ -39,14 +39,20 @@ const publicDir = path.join(__dirname, "public");
 const downloadsDir = path.join(__dirname, "music-downloads");
 const libraryFile = path.join(__dirname, ".music-library.json");
 const sessionFile = path.join(__dirname, ".party-session.json");
-// Two secrets, one in each QR link. The DJ remote's code (full control) is kept in a gitignored
-// file, so a remote saved to a phone's home screen stays paired across restarts; New DJ code on
-// the booth replaces it. The guests' code (vote and request only) is new on every start.
-let sessionCode = await loadSessionCode();
+// Three secrets, one in each QR link:
+// - DJ remote (full control) and Friends (add songs in turns) are your crew's codes. They're kept in
+//   a gitignored file, so a remote saved to a phone's home screen stays paired across restarts, and
+//   New DJ code / New friends code on the booth replaces them.
+// - Guests (vote and ask for songs) get a new code on every start.
+const savedCodes = await loadCodes();
+let sessionCode = savedCodes.djCode;
+let friendCode = savedCodes.friendCode;
 const guestCode = crypto.randomBytes(6).toString("base64url");
-// How many votes (taking one back counts too) and song requests one guest phone may send a minute.
-const guestLimits = { vote: 30, request: 3 };
-const guestActivity = new Map();
+// What one phone may send a minute, by kind: votes (taking one back counts too), guests' song
+// requests, friends' picks, and friends' YouTube searches (each costs 100 of the key's 10,000
+// daily quota units).
+const phoneLimits = { vote: 30, request: 3, pick: 12, search: 6 };
+const phoneActivity = new Map();
 // The booth's latest list of guests' song requests, for DJ phones that connect later.
 let latestRequests = [];
 
@@ -56,6 +62,7 @@ let partyState = {
   connectedDisplays: 0,
   connectedRemotes: 0,
   connectedGuests: 0,
+  connectedFriends: 0,
   playlist: [],
   currentTrackId: null,
   currentTime: 0,
@@ -69,20 +76,29 @@ let partyState = {
   message: "Waiting for music on the Mac",
 };
 
-async function loadSessionCode() {
-  try {
-    const saved = JSON.parse(await fs.promises.readFile(sessionFile, "utf8"));
-    if (/^[A-Za-z0-9_-]{8}$/.test(saved.djCode || "")) return saved.djCode;
-  } catch {
-    // No saved code yet, or an unreadable file: make a new one.
-  }
-  return saveNewSessionCode();
+function newCode() {
+  return crypto.randomBytes(6).toString("base64url");
 }
 
-async function saveNewSessionCode() {
-  const code = crypto.randomBytes(6).toString("base64url");
-  await fs.promises.writeFile(sessionFile, `${JSON.stringify({ djCode: code }, null, 2)}\n`, { mode: 0o600 });
-  return code;
+// The saved crew codes, making any that are missing or unreadable.
+async function loadCodes() {
+  let saved = {};
+  try {
+    saved = JSON.parse(await fs.promises.readFile(sessionFile, "utf8"));
+  } catch {
+    // No saved codes yet, or an unreadable file: make new ones.
+  }
+  const valid = (code) => /^[A-Za-z0-9_-]{8}$/.test(code || "");
+  const codes = {
+    djCode: valid(saved.djCode) ? saved.djCode : newCode(),
+    friendCode: valid(saved.friendCode) ? saved.friendCode : newCode(),
+  };
+  if (codes.djCode !== saved.djCode || codes.friendCode !== saved.friendCode) await saveCodes(codes);
+  return codes;
+}
+
+async function saveCodes(codes) {
+  await fs.promises.writeFile(sessionFile, `${JSON.stringify(codes, null, 2)}\n`, { mode: 0o600 });
 }
 
 function getLanAddress() {
@@ -156,12 +172,37 @@ function isGuest(code, headers) {
   return codeMatches(code, guestCode) && isSameOrigin(headers);
 }
 
+function isFriend(code, headers) {
+  return codeMatches(code, friendCode) && isSameOrigin(headers);
+}
+
+// A friend's id for turns: stable per phone, but not its network address, which other phones see.
+function friendIdFor(address) {
+  return crypto.createHash("sha256").update(`${friendCode} ${address}`).digest("base64url").slice(0, 10);
+}
+
 function requireBooth(req, res, next) {
   if (isBooth(req.socket.remoteAddress, req.headers)) {
     next();
     return;
   }
   res.status(403).json({ error: "This only works on the Mac running the booth." });
+}
+
+// YouTube search: the booth, DJ phones, and friends, who get a few searches a minute each so four
+// phones can't use up the API key's daily quota.
+function requireSearcher(req, res, next) {
+  const code = req.get("x-party-session");
+  if (isBooth(req.socket.remoteAddress, req.headers) || isPairedRemote(code, req.headers)) {
+    next();
+    return;
+  }
+  if (isFriend(code, req.headers)) {
+    if (allowPhoneAction(req.socket.remoteAddress, "search")) next();
+    else res.status(429).json({ error: "That's a lot of searches. Wait a minute, then search again." });
+    return;
+  }
+  res.status(403).json({ error: "This link can't search. Scan the QR code on the Mac again." });
 }
 
 function requirePairing(req, res, next) {
@@ -393,6 +434,7 @@ function qrCode(url) {
 app.get("/api/session", requireBooth, async (req, res) => {
   const origin = baseUrl(req);
   const remoteUrl = `${remoteBaseUrl(req)}/?remote=1&session=${sessionCode}`;
+  const friendUrl = `${remoteBaseUrl(req)}/?friend=1&session=${friendCode}`;
   const guestUrl = `${remoteBaseUrl(req)}/?guest=1&session=${guestCode}`;
 
   res.json({
@@ -400,6 +442,8 @@ app.get("/api/session", requireBooth, async (req, res) => {
     localDisplayUrl: origin,
     localRemoteUrl: remoteUrl,
     qrDataUrl: await qrCode(remoteUrl),
+    friendUrl,
+    friendQrDataUrl: await qrCode(friendUrl),
     guestUrl,
     guestQrDataUrl: await qrCode(guestUrl),
     youtubeSearch: Boolean(youtubeApiKey),
@@ -407,21 +451,26 @@ app.get("/api/session", requireBooth, async (req, res) => {
   });
 });
 
-// A new DJ code signs out every DJ phone, including home-screen remotes. They're disconnected now
-// rather than at their next reconnect, and the QR code on the booth shows the new code.
+// A new DJ (or friends) code signs out every phone using the old one, including home-screen
+// remotes. They're disconnected now rather than at their next reconnect, and the QR code on the
+// booth shows the new code.
 app.post("/api/session/new-code", requireBooth, async (req, res) => {
-  sessionCode = await saveNewSessionCode();
-  io.in("remotes").disconnectSockets(true);
-  res.json({ ok: true });
+  const which = req.body?.which === "friend" ? "friend" : "dj";
+  if (which === "friend") friendCode = newCode();
+  else sessionCode = newCode();
+  await saveCodes({ djCode: sessionCode, friendCode });
+  io.in(which === "friend" ? "friends" : "remotes").disconnectSockets(true);
+  res.json({ ok: true, which });
 });
 
 // The phone app's manifest. A phone links it with its own role and code, and the start_url carries
 // them, so the home-screen icon opens the remote already paired. The code is only echoed back.
 app.get("/manifest.webmanifest", (req, res) => {
   const session = String(req.query.session || "");
-  const role = /^[A-Za-z0-9_-]{1,64}$/.test(session) ? ["remote", "guest"].find((name) => name in req.query) : null;
+  const role = /^[A-Za-z0-9_-]{1,64}$/.test(session) ? ["remote", "friend", "guest"].find((name) => name in req.query) : null;
   const names = {
     remote: ["Party DJ Remote", "DJ Remote"],
+    friend: ["Party DJ Friend", "DJ Friend"],
     guest: ["Party DJ Guest", "Party Guest"],
   }[role] || ["Party DJ Booth", "DJ Booth"];
 
@@ -485,7 +534,7 @@ app.get("/api/search", requirePairing, async (req, res) => {
 
 // YouTube is search and play only: videos stream through YouTube's own player on the booth,
 // and nothing from YouTube is ever downloaded.
-app.get("/api/youtube/search", requirePairing, async (req, res) => {
+app.get("/api/youtube/search", requireSearcher, async (req, res) => {
   if (!youtubeApiKey) {
     res.status(503).json({ error: "YouTube search isn't set up yet. Add YOUTUBE_API_KEY to the .env file and restart the server." });
     return;
@@ -652,6 +701,7 @@ function updatePresence() {
   let displays = 0;
   let remotes = 0;
   let guests = 0;
+  let friends = 0;
 
   // Count live sockets instead of keeping running totals, so reconnects can't push the
   // numbers out of sync.
@@ -659,24 +709,49 @@ function updatePresence() {
     if (client.data.role === "display") displays += 1;
     if (client.data.role === "remote") remotes += 1;
     if (client.data.role === "guest") guests += 1;
+    if (client.data.role === "friend") friends += 1;
   }
 
   partyState.connectedDisplays = displays;
   partyState.connectedRemotes = remotes;
   partyState.connectedGuests = guests;
-  io.emit("presence", { displays, remotes, guests });
+  partyState.connectedFriends = friends;
+  io.emit("presence", { displays, remotes, guests, friends });
 }
 
-// Sliding one-minute window per phone address and kind of action.
-function allowGuestAction(address, type) {
-  const kind = type === "unvote" ? "vote" : type;
+// Sliding one-minute window per phone address and kind of action (see phoneLimits).
+function allowPhoneAction(address, kind) {
   const key = `${address} ${kind}`;
   const now = Date.now();
-  const recent = (guestActivity.get(key) || []).filter((at) => now - at < 60000);
-  const allowed = recent.length < guestLimits[kind];
+  const recent = (phoneActivity.get(key) || []).filter((at) => now - at < 60000);
+  const allowed = recent.length < phoneLimits[kind];
   if (allowed) recent.push(now);
-  guestActivity.set(key, recent);
+  phoneActivity.set(key, recent);
   return allowed;
+}
+
+const slowDown = {
+  vote: "That's a lot of votes. Wait a minute, then try again.",
+  request: "That's a lot of requests. Wait a minute before sending another.",
+  pick: "That's a lot of picks. Wait a minute, then try again.",
+};
+
+function validTrackId(value) {
+  const trackId = String(value || "");
+  return /^[A-Za-z0-9-]{1,64}$/.test(trackId) ? trackId : null;
+}
+
+function cleanText(value, length) {
+  // Control characters and right-to-left overrides could garble what the booth shows.
+  const cleaned = String(value || "").replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, " ").replace(/\s+/g, " ").trim();
+  return Array.from(cleaned).slice(0, length).join("");
+}
+
+// Checks one command against a phone's allowance and tells the phone when it's over.
+function withinLimit(socket, kind) {
+  if (allowPhoneAction(socket.handshake.address, kind)) return true;
+  socket.emit("phone:notice", { about: kind, text: slowDown[kind] });
+  return false;
 }
 
 // Guests can vote, take a vote back, and ask for a song. Anything else is dropped, and what is
@@ -688,28 +763,57 @@ function guestCommand(socket, command) {
   let forwarded = null;
 
   if (type === "request") {
-    // Control characters and right-to-left overrides could garble the booth's request list.
-    const cleaned = String(command.text || "").replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, " ").replace(/\s+/g, " ").trim();
-    const text = Array.from(cleaned).slice(0, 100).join("");
+    const text = cleanText(command.text, 100);
     if (text.length >= 2) forwarded = { type, text, voter };
   } else if (type === "vote" || type === "unvote") {
-    const trackId = String(command.trackId || "");
-    if (/^[A-Za-z0-9-]{1,64}$/.test(trackId)) forwarded = { type, trackId, voter };
+    const trackId = validTrackId(command.trackId);
+    if (trackId) forwarded = { type, trackId, voter };
   }
 
-  if (!forwarded) return null;
-  if (!allowGuestAction(voter, type)) {
-    socket.emit("guest:notice", type === "request"
-      ? { about: "request", text: "That's a lot of requests. Wait a minute before sending another." }
-      : { about: "vote", text: "That's a lot of votes. Wait a minute, then try again." });
-    return null;
+  if (!forwarded || !withinLimit(socket, type === "request" ? "request" : "vote")) return null;
+  return forwarded;
+}
+
+// Friends add songs in turns: a YouTube video from their search, or a song already in the queue.
+// They can take back their own picks and vote, nothing else. Like guests' commands, these are
+// rebuilt from checked fields, and the server adds who sent them.
+function friendCommand(socket, command) {
+  const type = String(command.type || "");
+  const who = {
+    voter: socket.handshake.address,
+    friendId: socket.data.friendId,
+    // Letters, numbers, emoji, and a little punctuation: enough for "Sami 🎧", nothing that looks like markup.
+    name: cleanText(command.name, 20).replace(/[^\p{L}\p{N}\p{Extended_Pictographic}\u200d\ufe0f '._-]/gu, "").trim() || "Friend",
+  };
+  let forwarded = null;
+
+  if (["vote", "unvote", "pickTrack", "unpick"].includes(type)) {
+    const trackId = validTrackId(command.trackId);
+    if (trackId) forwarded = { type, trackId, ...who };
+  } else if (type === "pickYouTube") {
+    const video = command.video || {};
+    const videoId = String(video.videoId || "");
+    if (/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      forwarded = {
+        type,
+        video: {
+          videoId,
+          title: cleanText(video.title, 200) || "YouTube video",
+          channel: cleanText(video.channel, 120) || "YouTube",
+          duration: Math.max(0, Math.min(86400, Number(video.duration) || 0)),
+        },
+        ...who,
+      };
+    }
   }
+
+  if (!forwarded || !withinLimit(socket, type === "vote" || type === "unvote" ? "vote" : "pick")) return null;
   return forwarded;
 }
 
 // Every connection declares its role in the handshake, and every reconnect repeats it.
-// The booth must be this Mac at localhost; a DJ remote must carry the session code from its QR
-// link, and a guest the guest code from theirs. The booth may open either phone view to test it.
+// The booth must be this Mac at localhost; a DJ remote, a friend, and a guest must each carry the
+// code from their own QR link. The booth may open any phone view to test it.
 io.use((socket, next) => {
   const { role, session } = socket.handshake.auth || {};
   const { address, headers } = socket.handshake;
@@ -723,6 +827,13 @@ io.use((socket, next) => {
 
   if (role === "remote" && (booth || isPairedRemote(session, headers))) {
     socket.data.role = "remote";
+    next();
+    return;
+  }
+
+  if (role === "friend" && (booth || isFriend(session, headers))) {
+    socket.data.role = "friend";
+    socket.data.friendId = friendIdFor(address);
     next();
     return;
   }
@@ -744,6 +855,11 @@ io.on("connection", (socket) => {
     socket.join("remotes");
     socket.emit("requests", latestRequests);
   }
+  // A friend learns its own id, to spot its picks in the turns everyone sees.
+  if (socket.data.role === "friend") {
+    socket.join("friends");
+    socket.emit("friend:me", { id: socket.data.friendId });
+  }
   updatePresence();
   socket.emit("state", partyState);
 
@@ -757,6 +873,7 @@ io.on("connection", (socket) => {
       connectedDisplays: partyState.connectedDisplays,
       connectedRemotes: partyState.connectedRemotes,
       connectedGuests: partyState.connectedGuests,
+      connectedFriends: partyState.connectedFriends,
     };
     socket.broadcast.emit("state", partyState);
   });
@@ -773,6 +890,7 @@ io.on("connection", (socket) => {
     let forwarded = null;
     if (role === "remote") forwarded = { ...command };
     if (role === "guest") forwarded = guestCommand(socket, command);
+    if (role === "friend") forwarded = friendCommand(socket, command);
     if (!forwarded) return;
 
     // The role comes last, so a command can't claim to be from someone else.
@@ -795,7 +913,8 @@ server.listen(port, "0.0.0.0", () => {
   console.log("Party DJ Booth is running.");
   console.log(`Mac player:  http://localhost:${port}`);
   console.log(`Phone remote: http://${lanAddress}:${port}/?remote=1&session=${sessionCode}`);
-  console.log("              (kept across restarts; New DJ code on the booth replaces it)");
+  console.log(`Friends link: http://${lanAddress}:${port}/?friend=1&session=${friendCode}`);
+  console.log("              (both kept across restarts; New code on the booth replaces them)");
   console.log(`Guest link:   http://${lanAddress}:${port}/?guest=1&session=${guestCode}`);
   console.log(`YouTube search: ${youtubeApiKey ? "on" : "off (add YOUTUBE_API_KEY to .env)"}`);
   console.log("");

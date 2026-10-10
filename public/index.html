@@ -193,6 +193,7 @@
             <div class="card qr-card">
               <div class="source-tabs qr-tabs" role="group" aria-label="Which QR code to show">
                 <button type="button" class="source-tab is-selected" data-qr="dj" aria-pressed="true">DJ remote</button>
+                <button type="button" class="source-tab" data-qr="friend" aria-pressed="false">Friends</button>
                 <button type="button" class="source-tab" data-qr="guest" aria-pressed="false">Guests</button>
               </div>
               <div class="qr-body">
@@ -205,8 +206,8 @@
                   <p id="qr-hint" class="qr-hint">Full control of the booth. Keep this one for yourself.</p>
                 </div>
               </div>
-              <button id="guest-qr-show" class="queue-action" type="button" hidden>Show big for guests</button>
-              <button id="new-dj-code" class="queue-action" type="button">New DJ code</button>
+              <button id="guest-qr-show" class="queue-action" type="button" hidden>Show it big</button>
+              <button id="new-code" class="queue-action" type="button">New DJ code</button>
             </div>
 
             <button id="sound-check-btn" class="queue-action sound-check-open" type="button">Sound check</button>
@@ -241,13 +242,13 @@
         </dialog>
 
         <dialog id="guest-qr-dialog" class="guest-qr-dialog" aria-labelledby="guest-qr-title">
-          <p class="eyebrow">Guests</p>
+          <p id="guest-qr-eyebrow" class="eyebrow">Guests</p>
           <h2 id="guest-qr-title">Scan to vote and request songs</h2>
           <div class="qr-wrap guest-qr-big">
             <img id="guest-qr-big" alt="Guest QR code">
           </div>
           <p id="guest-qr-url" class="remote-url"></p>
-          <p class="search-status">Join the same Wi-Fi as the booth first. Guests can vote and ask for songs, nothing else.</p>
+          <p id="guest-qr-note" class="search-status">Join the same Wi-Fi as the booth first. Guests can vote and ask for songs, nothing else.</p>
           <button id="guest-qr-close" class="queue-action" type="button">Close</button>
         </dialog>
 
@@ -431,7 +432,23 @@
             <p class="search-status voice-status">Tap the box, then the microphone on your keyboard, and say “next”, “louder”, or “play” and a song.</p>
           </div>
 
-          <div class="remote-card music-search" data-dj-only>
+          <div id="turns-card" class="remote-card" hidden>
+            <div class="section-title">
+              <div>
+                <p class="eyebrow">Friends' turns</p>
+                <h2>Songs play in turns</h2>
+              </div>
+              <span id="turns-count" class="pill muted">0 waiting</span>
+            </div>
+            <form id="friend-name-form" class="search-form" hidden>
+              <input id="friend-name" class="search-input" type="text" maxlength="20" placeholder="Your name" autocomplete="nickname" enterkeyhint="done" aria-label="Your name">
+              <button class="search-button" type="submit">Save</button>
+            </form>
+            <p id="friend-status" class="search-status" hidden></p>
+            <ol id="turns-list" class="turns-list"></ol>
+          </div>
+
+          <div class="remote-card music-search" data-dj-only data-friends>
             <div class="section-title">
               <div>
                 <p class="eyebrow">Find Music</p>
@@ -495,6 +512,10 @@
               <h2>Tonight's flow</h2>
             </div>
             <span id="queue-count">0 tracks</span>
+          </div>
+          <div id="booth-turns" class="booth-turns" hidden>
+            <p class="eyebrow">Friends' turns</p>
+            <ol id="booth-turns-list" class="turns-list"></ol>
           </div>
           <div id="queue-list" class="queue-list"></div>
         </section>

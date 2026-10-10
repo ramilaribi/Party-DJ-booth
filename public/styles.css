@@ -1127,6 +1127,72 @@ input[type="range"] {
   margin: 0;
 }
 
+.qr-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.turn-badge {
+  display: inline-flex;
+  margin-right: 0.45rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: var(--teal);
+  color: #04110d;
+  font-size: 0.7rem;
+  font-weight: 900;
+  vertical-align: middle;
+}
+
+/* Numbered in the text, because flex rows drop the list's own numbers. */
+.turns-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turns-list li {
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.turn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.turn-row span {
+  overflow-wrap: anywhere;
+}
+
+.turn-row.is-mine span {
+  color: var(--teal);
+  font-weight: 800;
+}
+
+.turn-row .queue-action {
+  flex: 0 0 auto;
+  min-height: 2.6rem;
+  padding: 0 0.8rem;
+}
+
+.turn-empty {
+  color: var(--muted);
+}
+
+.booth-turns {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+  padding: 0.8rem;
+  border: 1px solid rgba(32, 243, 198, 0.45);
+  border-radius: var(--radius);
+  background: rgba(32, 243, 198, 0.06);
+}
+
 .install-card {
   border-color: rgba(32, 243, 198, 0.45);
 }

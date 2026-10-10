@@ -7,17 +7,20 @@ import {
   phaseDifference,
   timeForPhase,
 } from "./mixing.js";
+import { pickLimit, turnOrder, waitingFor } from "./turns.js";
 import { findQueuedTrack, parseVoiceCommand, requestKey } from "./voice.js";
 
 const params = new URLSearchParams(window.location.search);
-// isRemote is true on any phone, the DJ remote or a guest, because both are "not the booth".
-// Guests can only vote and ask for songs.
+// isRemote is true on any phone (the DJ remote, a friend, or a guest), because they're all "not the
+// booth". Friends add songs in turns; guests can only vote and ask for songs.
 const isGuest = params.has("guest");
-const isRemote = isGuest || params.has("remote") || params.get("role") === "remote";
+const isFriend = !isGuest && params.has("friend");
+const isRemote = isGuest || isFriend || params.has("remote") || params.get("role") === "remote";
+const isDj = isRemote && !isGuest && !isFriend;
 const sessionCode = params.get("session") || "";
 const socket = window.io({
   // Sent on every connect and reconnect; the server checks it before accepting the socket.
-  auth: { role: isGuest ? "guest" : isRemote ? "remote" : "display", session: sessionCode },
+  auth: { role: isGuest ? "guest" : isFriend ? "friend" : isRemote ? "remote" : "display", session: sessionCode },
 });
 
 const els = {
@@ -81,7 +84,18 @@ const els = {
   remoteRequestsList: document.querySelector("#remote-requests-list"),
   manifestLink: document.querySelector("#manifest-link"),
   appTitle: document.querySelector("#app-title"),
-  newDjCode: document.querySelector("#new-dj-code"),
+  newCode: document.querySelector("#new-code"),
+  bigQrEyebrow: document.querySelector("#guest-qr-eyebrow"),
+  bigQrTitle: document.querySelector("#guest-qr-title"),
+  bigQrNote: document.querySelector("#guest-qr-note"),
+  turnsCard: document.querySelector("#turns-card"),
+  turnsCount: document.querySelector("#turns-count"),
+  turnsList: document.querySelector("#turns-list"),
+  friendNameForm: document.querySelector("#friend-name-form"),
+  friendName: document.querySelector("#friend-name"),
+  friendStatus: document.querySelector("#friend-status"),
+  boothTurns: document.querySelector("#booth-turns"),
+  boothTurnsList: document.querySelector("#booth-turns-list"),
   installCard: document.querySelector("#install-card"),
   installSteps: document.querySelector("#install-steps"),
   installButton: document.querySelector("#install-button"),
@@ -90,6 +104,7 @@ const els = {
   recoverStatus: document.querySelector("#recover-status"),
   remoteRecoverBtn: document.querySelector("#remote-recover-btn"),
   remoteRecoverStatus: document.querySelector("#remote-recover-status"),
+  remoteSearch: document.querySelector("#remote-view .music-search"),
   searchSections: document.querySelectorAll(".music-search"),
   stage: document.querySelector(".stage"),
   youtubeStage: document.querySelector("#youtube-stage"),
@@ -135,16 +150,25 @@ const recentSearchesKey = "party-dj-booth-recent-searches";
 const preflightKey = "party-dj-booth-sound-check";
 const guestVotesKey = "party-dj-booth-guest-votes";
 const installDismissedKey = "party-dj-booth-install-dismissed";
+const friendNameKey = "party-dj-booth-friend-name";
+const publicQrKey = "party-dj-booth-qr-public";
 const qrText = {
   dj: {
     label: "Phone Remote",
     alt: "DJ remote QR code",
     hint: "Full control of the booth, and it stays the same after restarts. Keep this one for yourself.",
   },
+  friend: {
+    label: "Friends",
+    alt: "Friends QR code",
+    hint: "Friends add songs from their phones, and everyone's songs play in turns. They can't skip, pause, or change the volume.",
+    big: ["Friends", "Scan to add songs", "Join the same Wi-Fi as the booth first. Everyone's songs play in turns, up to 3 each waiting."],
+  },
   guest: {
     label: "Guest Pass",
     alt: "Guest QR code",
     hint: "Guests can vote and ask for songs, nothing else. This one is fine to show on screen.",
+    big: ["Guests", "Scan to vote and request songs", "Join the same Wi-Fi as the booth first. Guests can vote and ask for songs, nothing else."],
   },
 };
 const youtubeStates = { ended: 0, playing: 1, buffering: 3 };
@@ -190,9 +214,9 @@ let crossfaderTimer = 0;
 let manualBusy = false;
 let wakeLock = null;
 let wantsAwake = false;
-const sessionInfo = { youtubeSearch: false, phones: 0, guests: 0, youtubeStarted: false, voiceUsed: false };
+const sessionInfo = { youtubeSearch: false, phones: 0, friends: 0, guests: 0, youtubeStarted: false, voiceUsed: false };
 // The two QR codes from /api/session, which one the card shows, and whether someone picked it.
-const qrCodes = { dj: null, guest: null };
+const qrCodes = { dj: null, friend: null, guest: null };
 let qrTab = "dj";
 let qrTabPicked = false;
 let analysisQueue = Promise.resolve();
@@ -216,8 +240,10 @@ const settings = readJson(settingsKey, {
   autoDj: true,
 });
 const trackPrefs = readJson(trackPrefsKey, {});
-// On a guest phone: the songs it voted for at this party.
-const guestVotes = new Set(isGuest ? readGuestVotes() : []);
+// On a guest's or friend's phone: the songs it voted for at this party.
+const guestVotes = new Set(isGuest || isFriend ? readGuestVotes() : []);
+// On a friend's phone: its id in the turns, which the server sends on connect.
+let myFriendId = null;
 
 const booth = {
   tracks: [],
@@ -242,6 +268,11 @@ const booth = {
   nextTrackId: null,
   // What the last Get music back found and did, numbered so phones can tell a new report apart.
   recovery: { id: 0, text: "" },
+  // Friends' picks waiting for their turn ({ trackId, friendId, at }), when each friend's last pick
+  // played, and the names they go by.
+  picks: [],
+  lastTurn: {},
+  friendNames: {},
   // Guests' song requests, newest first. The booth and DJ phones see them, guests don't.
   requests: [],
   guestRequests: settings.guestRequests ?? true,
@@ -254,7 +285,7 @@ let activeDeck = decks[0];
 
 function boot() {
   els.shell.dataset.role = isRemote ? "remote" : "display";
-  els.screenTitle.textContent = isGuest ? "Party Guest" : isRemote ? "Phone Remote" : "Mac Booth";
+  els.screenTitle.textContent = isGuest ? "Party Guest" : isFriend ? "Party Friend" : isRemote ? "Phone Remote" : "Mac Booth";
   els.displayView.hidden = isRemote;
   els.remoteView.hidden = !isRemote;
   els.queuePanel.hidden = isRemote;
@@ -271,6 +302,9 @@ function boot() {
 
   if (isGuest) {
     bindGuestControls();
+  } else if (isFriend) {
+    bindFriendControls();
+    setupInstallCard();
   } else if (isRemote) {
     bindRemoteControls();
     setupInstallCard();
@@ -292,7 +326,7 @@ function boot() {
 
 function bindSocket() {
   socket.on("connect", () => {
-    els.connectionPill.textContent = isGuest ? "Guest linked" : isRemote ? "Remote linked" : "Booth live";
+    els.connectionPill.textContent = isGuest ? "Guest linked" : isFriend ? "Friend linked" : isRemote ? "Remote linked" : "Booth live";
     everConnected = true;
     linkRefused = false;
     renderConnection();
@@ -340,6 +374,7 @@ function bindSocket() {
 
   socket.on("presence", (presence) => {
     sessionInfo.phones = presence.remotes || 0;
+    sessionInfo.friends = presence.friends || 0;
     sessionInfo.guests = presence.guests || 0;
 
     if (isRemote) {
@@ -347,16 +382,19 @@ function bindSocket() {
         ...remoteState,
         connectedDisplays: presence.displays || 0,
         connectedRemotes: sessionInfo.phones,
+        connectedFriends: sessionInfo.friends,
         connectedGuests: sessionInfo.guests,
       };
       renderRemote();
       return;
     }
 
-    els.remoteCount.textContent = sessionInfo.guests
-      ? `${countLabel(sessionInfo.phones, "phone")} · ${countLabel(sessionInfo.guests, "guest")}`
-      : countLabel(sessionInfo.phones, "phone");
-    switchToGuestQr();
+    els.remoteCount.textContent = [
+      countLabel(sessionInfo.phones, "phone"),
+      sessionInfo.friends ? countLabel(sessionInfo.friends, "friend") : "",
+      sessionInfo.guests ? countLabel(sessionInfo.guests, "guest") : "",
+    ].filter(Boolean).join(" · ");
+    switchToPublicQr();
     renderSoundCheck();
   });
 
@@ -381,9 +419,8 @@ async function fetchSession() {
     const res = await fetch("/api/session");
     const session = await res.json();
     qrCodes.dj = { image: session.qrDataUrl, url: session.localRemoteUrl };
+    qrCodes.friend = { image: session.friendQrDataUrl, url: session.friendUrl };
     qrCodes.guest = { image: session.guestQrDataUrl, url: session.guestUrl };
-    els.guestQrBig.src = session.guestQrDataUrl;
-    els.guestQrUrl.textContent = session.guestUrl;
     showQrTab(qrTab);
     sessionInfo.youtubeSearch = Boolean(session.youtubeSearch);
     renderSoundCheck();
@@ -488,7 +525,7 @@ function bindSearchControls() {
       const sourceName = section.dataset.source;
       const source = searchSources[sourceName];
       // A YouTube playlist link imports the playlist instead of searching for its text.
-      const playlistId = sourceName === "youtube" ? playlistIdFrom(query) : "";
+      const playlistId = sourceName === "youtube" && !isFriend ? playlistIdFrom(query) : "";
 
       if (query.length < 2) {
         status.textContent = "Type at least two characters.";
@@ -690,7 +727,9 @@ function connectionProblem() {
       title: "This link is out of date",
       detail: isGuest
         ? "The booth was restarted, so the guest code changed. Scan the new guest QR code at the booth."
-        : "A new DJ code was made on the booth. Scan the QR code on the Mac again.",
+        : isFriend
+          ? "A new friends code was made on the booth. Scan the Friends QR code on the Mac again."
+          : "A new DJ code was made on the booth. Scan the QR code on the Mac again.",
     };
   }
   if (!socket.connected) {
@@ -703,8 +742,8 @@ function connectionProblem() {
     const port = window.location.port ? `:${window.location.port}` : "";
     return {
       title: "The booth isn't open",
-      detail: isGuest
-        ? "The music player on the Mac is closed. Votes and requests work again when it's back."
+      detail: isGuest || isFriend
+        ? "The music player on the Mac is closed. Your songs and votes go through again when it's back."
         : `Open http://localhost${port} on the Mac. Your controls work again as soon as it's open.`,
     };
   }
@@ -724,10 +763,18 @@ function renderConnection() {
 function handleRemoteCommand(command) {
   if (!command || !command.type) return;
 
-  // The server forwards only votes and requests from guests. Check again here all the same.
+  // The server forwards only votes and requests from guests, and votes and picks from friends.
+  // Check again here all the same.
   if (command.role === "guest") {
     if (command.type === "vote" || command.type === "unvote") voteForTrack(command);
     if (command.type === "request") addGuestRequest(command);
+    return;
+  }
+  if (command.role === "friend") {
+    if (command.type === "vote" || command.type === "unvote") voteForTrack(command);
+    if (command.type === "pickYouTube") addPick(queueYouTubeVideo(command.video), command);
+    if (command.type === "pickTrack") addPick(booth.tracks.findIndex((track) => track.id === command.trackId), command);
+    if (command.type === "unpick") removePick(command.trackId, command.friendId);
     return;
   }
 
@@ -754,6 +801,7 @@ function handleRemoteCommand(command) {
   if (command.type === "vote") voteForTrack(command);
   if (command.type === "requestPlayNext") playRequestNext(command.requestId);
   if (command.type === "requestDone") removeRequest(command.requestId);
+  if (command.type === "dropPick") removePick(command.trackId);
 
   if (command.type === "setVolume") setVolume(command.value);
   if (command.type === "setEnergy") setEnergy(command.value);
@@ -2550,9 +2598,9 @@ function renderPlatter(deck, parts) {
 // Point the page's manifest at this phone's own link, so Add to Home Screen saves an icon that
 // opens the remote already paired.
 function linkManifest() {
-  const role = isGuest ? "guest" : "remote";
+  const role = isGuest ? "guest" : isFriend ? "friend" : "remote";
   els.manifestLink.href = `/manifest.webmanifest?${role}=1&session=${encodeURIComponent(sessionCode)}`;
-  els.appTitle.content = isGuest ? "Party Guest" : "DJ Remote";
+  els.appTitle.content = isGuest ? "Party Guest" : isFriend ? "DJ Friend" : "DJ Remote";
 }
 
 function isInstalledApp() {
@@ -2603,19 +2651,24 @@ function setupInstallCard() {
   });
 }
 
-// The DJ code survives restarts, so this is how to sign every DJ phone out.
-async function makeNewDjCode() {
-  const sure = window.confirm("Make a new DJ code? Every phone paired now, including remotes saved to home screens, will need to scan the QR code again.");
+// The DJ and friends' codes survive restarts, so this is how to sign those phones out.
+async function makeNewCode(which) {
+  const who = which === "friend" ? "friend's phone" : "DJ phone";
+  const sure = window.confirm(`Make a new ${which === "friend" ? "friends" : "DJ"} code? Every ${who} paired now, including ones saved to home screens, will need to scan the QR code again.`);
   if (!sure) return;
 
   try {
-    const response = await fetch("/api/session/new-code", { method: "POST" });
+    const response = await fetch("/api/session/new-code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ which }),
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    // Show the new code, and switch to the guest code again once a phone has paired with it.
-    qrTabPicked = false;
-    qrTab = "dj";
+    // Show the new code. After a new DJ code, switch away from it again once a phone has paired.
+    if (which === "dj") qrTabPicked = false;
+    qrTab = which;
     await fetchSession();
-    els.qrHint.textContent = "New DJ code made. Scan it with your phone to pair again.";
+    els.qrHint.textContent = `New ${which === "friend" ? "friends" : "DJ"} code made. Scan it to pair again.`;
   } catch {
     els.qrHint.textContent = "Couldn't make a new code. Check the server is still running.";
   }
@@ -2834,7 +2887,7 @@ function showStuck(stuck) {
 }
 
 function renderRemoteRecovery() {
-  if (isGuest) return;
+  if (!isDj) return;
   const status = els.remoteRecoverStatus;
   const report = remoteState.recovery || {};
   const stuck = Boolean(remoteState.musicStuck);
@@ -2870,14 +2923,31 @@ function showQrTab(name) {
   els.qrCode.alt = qrText[name].alt;
   els.qrLabel.textContent = qrText[name].label;
   els.qrHint.textContent = qrText[name].hint;
-  els.guestQrShow.hidden = name !== "guest";
-  els.newDjCode.hidden = name !== "dj";
+  // Friends' and guests' codes can go on a big screen; the DJ code and friends' code can be replaced.
+  els.guestQrShow.hidden = name === "dj";
+  els.guestQrShow.textContent = name === "friend" ? "Show big for friends" : "Show big for guests";
+  els.newCode.hidden = name === "guest";
+  els.newCode.textContent = name === "friend" ? "New friends code" : "New DJ code";
 }
 
-// The DJ code gives full control, and the booth screen may be where guests can see it. Once the
-// DJ's phone is paired, show the guest code instead, unless someone picked a tab themselves.
-function switchToGuestQr() {
-  if (sessionInfo.phones && !qrTabPicked && qrTab === "dj") showQrTab("guest");
+// The DJ code gives full control, and the booth screen may be where others can see it. Once the
+// DJ's phone is paired, show the friends' or guests' code instead (whichever was used last), unless
+// someone picked a tab themselves.
+function switchToPublicQr() {
+  if (sessionInfo.phones && !qrTabPicked && qrTab === "dj") showQrTab(readJson(publicQrKey, "friend") === "guest" ? "guest" : "friend");
+}
+
+// The big-screen code shows whichever of the friends' or guests' codes the card is on.
+function showBigQr() {
+  const name = qrTab === "guest" ? "guest" : "friend";
+  const [eyebrow, title, note] = qrText[name].big;
+  els.bigQrEyebrow.textContent = eyebrow;
+  els.bigQrTitle.textContent = title;
+  els.bigQrNote.textContent = note;
+  els.guestQrBig.src = qrCodes[name]?.image || "";
+  els.guestQrBig.alt = qrText[name].alt;
+  els.guestQrUrl.textContent = qrCodes[name]?.url || "";
+  els.guestQrDialog.showModal();
 }
 
 function bindGuestTools() {
@@ -2885,10 +2955,16 @@ function bindGuestTools() {
     tab.addEventListener("click", () => {
       qrTabPicked = true;
       showQrTab(tab.dataset.qr);
+      if (tab.dataset.qr === "dj") return;
+      try {
+        writeJson(publicQrKey, tab.dataset.qr);
+      } catch {
+        // Storage refused: the booth just starts on Friends next time.
+      }
     });
   });
-  els.guestQrShow.addEventListener("click", () => els.guestQrDialog.showModal());
-  els.newDjCode.addEventListener("click", makeNewDjCode);
+  els.guestQrShow.addEventListener("click", showBigQr);
+  els.newCode.addEventListener("click", () => makeNewCode(qrTab === "friend" ? "friend" : "dj"));
   els.guestQrClose.addEventListener("click", () => els.guestQrDialog.close());
 
   els.requestsToggle.checked = booth.guestRequests;
@@ -2901,12 +2977,13 @@ function bindGuestTools() {
   renderRequests();
 }
 
-// A DJ vote always counts. A guest phone gets one vote per song, and voting again takes it back.
+// A DJ vote always counts. A guest's or friend's phone gets one vote per song, and voting again
+// takes it back.
 function voteForTrack({ type, trackId, role, voter }) {
   const track = booth.tracks.find((item) => item.id === trackId);
   if (!track) return;
 
-  if (role === "guest") {
+  if (role === "guest" || role === "friend") {
     track.voters ??= new Set();
     if (track.voters.has(voter) === (type === "vote")) return;
     if (type === "vote") track.voters.add(voter);
@@ -3086,7 +3163,7 @@ function bindGuestControls() {
     els.guestRequestStatus.textContent = `Sent “${text}” to the DJ.`;
   });
 
-  socket.on("guest:notice", (notice = {}) => {
+  socket.on("phone:notice", (notice = {}) => {
     const target = notice.about === "request" ? els.guestRequestStatus : els.guestQueueHint;
     target.textContent = String(notice.text || "");
   });
@@ -3121,6 +3198,205 @@ function saveGuestVotes() {
   } catch {
     // Private windows can refuse storage; the buttons just won't survive a reload.
   }
+}
+
+// --- Friends ------------------------------------------------------------------------------------
+
+const turnsRule = `Songs play in turns, one from each friend, and up to ${pickLimit} of yours can wait.`;
+
+function friendName(friendId) {
+  return booth.friendNames[friendId] || "A friend";
+}
+
+// Picks that can still play, in the order they'll play.
+function friendTurns() {
+  const live = booth.picks.filter((pick) => {
+    const track = booth.tracks.find((item) => item.id === pick.trackId);
+    return track && !track.unplayable;
+  });
+  return turnOrder(live, booth.lastTurn);
+}
+
+// Where a track sits in the turns ({ position, name, friendId }), or null. Works on the booth's
+// picks and on a phone's copy from the state, which carries names.
+function turnFor(turns, trackId) {
+  const index = turns.findIndex((pick) => pick.trackId === trackId);
+  if (index < 0) return null;
+  const pick = turns[index];
+  return { position: index + 1, name: pick.name ?? friendName(pick.friendId), friendId: pick.friendId };
+}
+
+function turnBadge({ position, name }) {
+  const badge = document.createElement("span");
+  badge.className = "turn-badge";
+  badge.textContent = `${name} · turn ${position}`;
+  return badge;
+}
+
+function addPick(index, { friendId, name }) {
+  const track = booth.tracks[index];
+  if (!track || !friendId) return;
+  booth.friendNames[friendId] = name;
+  const taken = booth.picks.find((pick) => pick.trackId === track.id);
+
+  if (index === booth.currentIndex) {
+    booth.message = `${track.title} is already playing`;
+  } else if (taken) {
+    booth.message = taken.friendId === friendId
+      ? `${track.title} is already one of ${name}'s turns`
+      : `${friendName(taken.friendId)} already picked ${track.title}`;
+  } else if (waitingFor(friendTurns(), friendId) >= pickLimit) {
+    booth.message = `${name} already has ${pickLimit} songs waiting`;
+  } else {
+    booth.picks.push({ trackId: track.id, friendId, at: Date.now() });
+    booth.message = `${name} picked ${track.title}`;
+  }
+  renderDisplay();
+  syncFromDisplay(true);
+}
+
+// A friend takes back one of their own picks; the DJ can drop anyone's.
+function removePick(trackId, friendId = null) {
+  const pick = booth.picks.find((item) => item.trackId === trackId && (!friendId || item.friendId === friendId));
+  if (!pick) return;
+  booth.picks = booth.picks.filter((item) => item !== pick);
+  renderDisplay();
+  syncFromDisplay(true);
+}
+
+function renderBoothTurns() {
+  if (isRemote) return;
+  const turns = friendTurns();
+  els.boothTurns.hidden = !turns.length;
+  els.boothTurnsList.replaceChildren(...turns.map((pick, index) => {
+    const track = booth.tracks.find((item) => item.id === pick.trackId);
+    const item = document.createElement("li");
+    item.textContent = `${index + 1}. ${track?.title || "A song"} — ${friendName(pick.friendId)}`;
+    return item;
+  }));
+}
+
+function bindFriendControls() {
+  // Friends get YouTube search, the queue, and their turns; not the DJ's controls.
+  els.remoteView.querySelectorAll("[data-dj-only]:not([data-friends])").forEach((element) => {
+    element.hidden = true;
+  });
+  els.guestQueueHint.hidden = false;
+  els.guestQueueHint.textContent = "Tap Pick on a song to add it to your turns, or search YouTube above.";
+
+  // YouTube only: open-audio downloads save files on the Mac, which stays the DJ's call.
+  els.remoteSearch.querySelector('.source-tab[data-source="youtube"]').click();
+  els.remoteSearch.querySelector(".source-tabs").hidden = true;
+  els.remoteSearch.querySelector(".search-status").textContent = "Search YouTube, then add songs to your turns.";
+
+  els.turnsCard.hidden = false;
+  els.friendNameForm.hidden = false;
+  els.friendStatus.hidden = false;
+  els.friendName.value = readJson(friendNameKey, "");
+  els.friendStatus.textContent = els.friendName.value
+    ? `Your songs show as ${els.friendName.value}. ${turnsRule}`
+    : `Type your name, so everyone sees whose song is playing. ${turnsRule}`;
+
+  els.friendNameForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = els.friendName.value.trim().slice(0, 20);
+    try {
+      writeJson(friendNameKey, name);
+    } catch {
+      // Storage refused: the name still goes with this visit's picks.
+    }
+    els.friendStatus.textContent = name ? `Saved. Your songs show as ${name}.` : "Name cleared. Your songs show as Friend.";
+    els.friendName.blur();
+  });
+
+  socket.on("friend:me", ({ id } = {}) => {
+    myFriendId = id || null;
+    renderRemote();
+  });
+  socket.on("phone:notice", (notice = {}) => {
+    els.friendStatus.textContent = String(notice.text || "");
+  });
+}
+
+// Friends' commands carry the name to show with their picks.
+function sendFriendCommand(command) {
+  return sendCommand({ ...command, name: els.friendName.value.trim() || readJson(friendNameKey, "") || "Friend" });
+}
+
+function myWaiting() {
+  return (remoteState.turns || []).filter((pick) => pick.friendId === myFriendId).length;
+}
+
+function friendPickButton(track, turn) {
+  const mine = turn && turn.friendId === myFriendId;
+  if (turn && !mine) {
+    const taken = actionButton(`${turn.name}'s pick`, () => {});
+    taken.disabled = true;
+    return taken;
+  }
+
+  const button = actionButton(mine ? "Your pick" : "Pick", () => {
+    if (mine) {
+      sendFriendCommand({ type: "unpick", trackId: track.id });
+      return;
+    }
+    if (myWaiting() >= pickLimit) {
+      els.friendStatus.textContent = `You have ${pickLimit} songs waiting. Pick more when one has played.`;
+      return;
+    }
+    if (sendFriendCommand({ type: "pickTrack", trackId: track.id })) acknowledge(button);
+  });
+  button.classList.toggle("is-selected", Boolean(mine));
+  button.setAttribute("aria-pressed", String(Boolean(mine)));
+  return button;
+}
+
+function friendAddButton(section, video) {
+  const status = section.querySelector(".search-status");
+  const add = actionButton("Add to my turns", () => {
+    if (myWaiting() >= pickLimit) {
+      status.textContent = `You have ${pickLimit} songs waiting. Add more when one has played.`;
+      return;
+    }
+    if (!sendFriendCommand({ type: "pickYouTube", video })) {
+      status.textContent = "Not sent: the booth isn't reachable right now.";
+      return;
+    }
+    add.textContent = "Added";
+    add.disabled = true;
+    status.textContent = `${video.title} is in your turns.`;
+  });
+  return add;
+}
+
+// The turns card: a friend's own picks (with Remove) among everyone's, or the DJ's view (with Drop).
+function renderRemoteTurns() {
+  if (isGuest) return;
+  const turns = remoteState.turns || [];
+  if (isDj) els.turnsCard.hidden = !turns.length;
+  els.turnsCount.textContent = isFriend ? `${myWaiting()} of ${pickLimit} yours` : `${turns.length} waiting`;
+
+  const signature = JSON.stringify([turns, myFriendId, (remoteState.playlist || []).length]);
+  if (els.turnsList.dataset.signature === signature) return;
+  els.turnsList.dataset.signature = signature;
+
+  if (!turns.length) {
+    els.turnsList.innerHTML = `<li class="turn-empty">No songs waiting yet.</li>`;
+    return;
+  }
+  const playlist = remoteState.playlist || [];
+  els.turnsList.replaceChildren(...turns.map((pick, index) => {
+    const track = playlist.find((item) => item.id === pick.trackId);
+    const mine = isFriend && pick.friendId === myFriendId;
+    const item = document.createElement("li");
+    item.className = `turn-row${mine ? " is-mine" : ""}`;
+    const label = document.createElement("span");
+    label.textContent = `${index + 1}. ${track?.title || "A song"} — ${mine ? "you" : pick.name}`;
+    item.append(label);
+    if (mine) item.append(remoteAction("Remove", { type: "unpick", trackId: pick.trackId }));
+    if (isDj) item.append(remoteAction("Drop", { type: "dropPick", trackId: pick.trackId }));
+    return item;
+  }));
 }
 
 // --- Sound check ------------------------------------------------------------------------------
@@ -3379,8 +3655,13 @@ function loadYouTubeApi() {
 }
 
 function rememberPlay(track) {
-  // Once a requested song starts, it leaves the Up next list.
+  // Once a requested song starts, it leaves the Up next list, and a friend's pick uses their turn.
   booth.upNext = booth.upNext.filter((id) => id !== track.id);
+  const pick = booth.picks.find((item) => item.trackId === track.id);
+  if (pick) {
+    booth.picks = booth.picks.filter((item) => item !== pick);
+    booth.lastTurn[pick.friendId] = Date.now();
+  }
   if (booth.history.at(-1) === track.id) return false;
   booth.history.push(track.id);
   track.plays += 1;
@@ -3424,6 +3705,12 @@ function chooseNextIndex() {
   for (const id of booth.upNext) {
     const index = booth.tracks.findIndex((track) => track.id === id);
     if (index >= 0 && index !== booth.currentIndex && !booth.tracks[index].unplayable) return index;
+  }
+
+  // Then friends' picks, one friend at a time.
+  for (const pick of friendTurns()) {
+    const index = booth.tracks.findIndex((track) => track.id === pick.trackId);
+    if (index >= 0 && index !== booth.currentIndex) return index;
   }
 
   const count = booth.tracks.length;
@@ -3555,6 +3842,7 @@ function renderDisplay() {
   renderMixer();
   renderSoundCheck();
   renderRequests();
+  renderBoothTurns();
 
   // Analyse what's playing and what's next ahead of time, so the next mix can be beat-matched.
   ensureBpm(currentTrack);
@@ -3599,9 +3887,12 @@ function renderQueue() {
       row.classList.add("is-up-next");
       title.prepend(upNextBadge(upNext));
     }
+    const turn = turnFor(friendTurns(), track.id);
+    if (turn) title.prepend(turnBadge(turn));
 
     const actions = document.createElement("div");
     actions.className = "queue-actions";
+    if (turn) actions.append(actionButton("Drop pick", () => removePick(track.id)));
     const playNow = actionButton("Play now", () => cueTrack(index, true));
     const position = upNextPosition(track);
     const playNext = actionButton(position ? "Cancel next" : "Play next", () => togglePlayNext(index));
@@ -3676,7 +3967,8 @@ function renderYouTubeResults(section, results) {
     return;
   }
 
-  const addAll = actionButton(`Add all ${results.length} to the queue`, () => {
+  // Friends add one song at a time to their turns, so there's no Add all for them.
+  const addAll = isFriend ? null : actionButton(`Add all ${results.length} to the queue`, () => {
     if (isRemote) {
       if (!sendCommand({ type: "addYouTubeList", videos: results })) return;
     } else {
@@ -3686,9 +3978,9 @@ function renderYouTubeResults(section, results) {
     addAll.disabled = true;
     addAll.textContent = "All added";
   });
-  addAll.classList.add("add-all");
+  addAll?.classList.add("add-all");
 
-  container.replaceChildren(addAll, ...results.map((video) => {
+  container.replaceChildren(...(addAll ? [addAll] : []), ...results.map((video) => {
     const row = document.createElement("article");
     row.className = "search-result has-thumb";
 
@@ -3725,7 +4017,8 @@ function renderYouTubeResults(section, results) {
     source.rel = "noreferrer";
     source.textContent = "YouTube";
 
-    actions.append(playNow, playNext, add, source);
+    if (isFriend) actions.append(friendAddButton(section, video), source);
+    else actions.append(playNow, playNext, add, source);
     row.append(thumb, info, actions);
     return row;
   }));
@@ -3815,7 +4108,12 @@ function renderRemote() {
 
   els.remoteCount.textContent = isGuest
     ? countLabel(remoteState.connectedGuests || 0, "guest")
-    : countLabel(remoteState.connectedRemotes || 0, "phone");
+    : isFriend
+      ? countLabel(remoteState.connectedFriends || 0, "friend")
+      : countLabel(remoteState.connectedRemotes || 0, "phone");
+  // Friends search YouTube only, so without a key there's nothing to search.
+  if (isFriend) els.remoteSearch.hidden = !remoteState.youtubeSearch;
+  renderRemoteTurns();
   // Requests need the booth open to land, and the DJ can turn them off.
   if (isGuest) els.guestRequest.hidden = !remoteState.connectedDisplays || remoteState.guestRequests === false;
   els.remoteTrackTitle.textContent = current ? current.title : "Waiting for the Mac";
@@ -3859,7 +4157,9 @@ function renderRemote() {
   // The booth sends its state several times a second. Redraw the queue only when it changed.
   const signature = JSON.stringify([
     remoteState.currentTrackId,
-    isGuest ? [...guestVotes] : null,
+    isGuest || isFriend ? [...guestVotes] : null,
+    remoteState.turns || [],
+    myFriendId,
     playlist.map((track) => [track.id, track.title, track.artist, track.duration, track.kind, track.votes, track.upNext]),
   ]);
   if (signature === queueSignature) return;
@@ -3888,6 +4188,8 @@ function renderRemote() {
       row.classList.add("is-up-next");
       title.prepend(upNextBadge(track.upNext));
     }
+    const turn = turnFor(remoteState.turns || [], track.id);
+    if (turn) title.prepend(turnBadge(turn));
     if (track.id === remoteState.currentTrackId) {
       const playing = document.createElement("span");
       playing.className = "now-label";
@@ -3896,11 +4198,13 @@ function renderRemote() {
       row.append(indexEl, info, actions);
       return row;
     }
-    if (isGuest) {
+    if (isGuest || isFriend) {
+      if (isFriend) actions.append(friendPickButton(track, turn));
       actions.append(guestVoteButton(track));
       row.append(indexEl, info, actions);
       return row;
     }
+    if (turn) actions.append(remoteAction("Drop pick", { type: "dropPick", trackId: track.id }));
 
     const playNext = remoteAction(track.upNext ? "Cancel next" : "Play next", { type: "playNext", trackId: track.id });
     if (track.upNext) playNext.classList.add("is-selected");
@@ -3949,6 +4253,7 @@ function syncFromDisplay(force = false) {
     nextTrackId: booth.nextTrackId,
     recovery: booth.recovery,
     musicStuck: playbackWatch.stuck,
+    turns: friendTurns().map((pick) => ({ trackId: pick.trackId, friendId: pick.friendId, name: friendName(pick.friendId) })),
     message: booth.message,
   });
 }
