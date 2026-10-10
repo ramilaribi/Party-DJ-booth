@@ -38,9 +38,11 @@ const io = new Server(server);
 const publicDir = path.join(__dirname, "public");
 const downloadsDir = path.join(__dirname, "music-downloads");
 const libraryFile = path.join(__dirname, ".music-library.json");
-// Two secrets, both new on every start: the DJ remote's code (full control) and the guests' code
-// (vote and request only). Each QR link carries one of them.
-const sessionCode = crypto.randomBytes(6).toString("base64url");
+const sessionFile = path.join(__dirname, ".party-session.json");
+// Two secrets, one in each QR link. The DJ remote's code (full control) is kept in a gitignored
+// file, so a remote saved to a phone's home screen stays paired across restarts; New DJ code on
+// the booth replaces it. The guests' code (vote and request only) is new on every start.
+let sessionCode = await loadSessionCode();
 const guestCode = crypto.randomBytes(6).toString("base64url");
 // How many votes (taking one back counts too) and song requests one guest phone may send a minute.
 const guestLimits = { vote: 30, request: 3 };
@@ -66,6 +68,22 @@ let partyState = {
   hypeUntil: 0,
   message: "Waiting for music on the Mac",
 };
+
+async function loadSessionCode() {
+  try {
+    const saved = JSON.parse(await fs.promises.readFile(sessionFile, "utf8"));
+    if (/^[A-Za-z0-9_-]{8}$/.test(saved.djCode || "")) return saved.djCode;
+  } catch {
+    // No saved code yet, or an unreadable file: make a new one.
+  }
+  return saveNewSessionCode();
+}
+
+async function saveNewSessionCode() {
+  const code = crypto.randomBytes(6).toString("base64url");
+  await fs.promises.writeFile(sessionFile, `${JSON.stringify({ djCode: code }, null, 2)}\n`, { mode: 0o600 });
+  return code;
+}
 
 function getLanAddress() {
   const interfaces = os.networkInterfaces();
@@ -386,6 +404,42 @@ app.get("/api/session", requireBooth, async (req, res) => {
     guestQrDataUrl: await qrCode(guestUrl),
     youtubeSearch: Boolean(youtubeApiKey),
     state: partyState,
+  });
+});
+
+// A new DJ code signs out every DJ phone, including home-screen remotes. They're disconnected now
+// rather than at their next reconnect, and the QR code on the booth shows the new code.
+app.post("/api/session/new-code", requireBooth, async (req, res) => {
+  sessionCode = await saveNewSessionCode();
+  io.in("remotes").disconnectSockets(true);
+  res.json({ ok: true });
+});
+
+// The phone app's manifest. A phone links it with its own role and code, and the start_url carries
+// them, so the home-screen icon opens the remote already paired. The code is only echoed back.
+app.get("/manifest.webmanifest", (req, res) => {
+  const session = String(req.query.session || "");
+  const role = /^[A-Za-z0-9_-]{1,64}$/.test(session) ? ["remote", "guest"].find((name) => name in req.query) : null;
+  const names = {
+    remote: ["Party DJ Remote", "DJ Remote"],
+    guest: ["Party DJ Guest", "Party Guest"],
+  }[role] || ["Party DJ Booth", "DJ Booth"];
+
+  res.type("application/manifest+json").json({
+    id: role ? `/?${role}=1` : "/",
+    name: names[0],
+    short_name: names[1],
+    start_url: role ? `/?${role}=1&session=${session}` : "/",
+    scope: "/",
+    display: "standalone",
+    background_color: "#050505",
+    theme_color: "#050505",
+    icons: [192, 512].map((size) => ({
+      src: `/icon-${size}.png`,
+      sizes: `${size}x${size}`,
+      type: "image/png",
+      purpose: "any maskable",
+    })),
   });
 });
 
@@ -741,6 +795,7 @@ server.listen(port, "0.0.0.0", () => {
   console.log("Party DJ Booth is running.");
   console.log(`Mac player:  http://localhost:${port}`);
   console.log(`Phone remote: http://${lanAddress}:${port}/?remote=1&session=${sessionCode}`);
+  console.log("              (kept across restarts; New DJ code on the booth replaces it)");
   console.log(`Guest link:   http://${lanAddress}:${port}/?guest=1&session=${guestCode}`);
   console.log(`YouTube search: ${youtubeApiKey ? "on" : "off (add YOUTUBE_API_KEY to .env)"}`);
   console.log("");

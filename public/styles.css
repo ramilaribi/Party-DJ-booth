@@ -1127,6 +1127,25 @@ input[type="range"] {
   margin: 0;
 }
 
+.install-card {
+  border-color: rgba(32, 243, 198, 0.45);
+}
+
+.install-steps {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.install-actions > * {
+  flex: 1 1 8rem;
+}
+
 .requests-card {
   display: grid;
   gap: 0.8rem;

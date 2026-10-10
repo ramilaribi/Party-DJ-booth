@@ -10,6 +10,13 @@
     >
     <title>Party DJ Booth</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <!-- Home-screen app: phones point the manifest at their own link (see app.js). -->
+    <link id="manifest-link" rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta id="app-title" name="apple-mobile-web-app-title" content="DJ Booth">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
@@ -199,6 +206,7 @@
                 </div>
               </div>
               <button id="guest-qr-show" class="queue-action" type="button" hidden>Show big for guests</button>
+              <button id="new-dj-code" class="queue-action" type="button">New DJ code</button>
             </div>
 
             <button id="sound-check-btn" class="queue-action sound-check-open" type="button">Sound check</button>
@@ -360,6 +368,20 @@
           <div class="recover" data-dj-only>
             <button id="remote-recover-btn" class="queue-action recover-button" type="button">Get music back</button>
             <p id="remote-recover-status" class="search-status recover-status" role="status" aria-live="polite" hidden></p>
+          </div>
+
+          <div id="install-card" class="remote-card install-card" hidden>
+            <div class="section-title">
+              <div>
+                <p class="eyebrow">Phone app</p>
+                <h2>Put the remote on your home screen</h2>
+              </div>
+            </div>
+            <p id="install-steps" class="install-steps"></p>
+            <div class="install-actions">
+              <button id="install-button" class="search-button" type="button" hidden>Install</button>
+              <button id="install-dismiss" class="queue-action" type="button">Not now</button>
+            </div>
           </div>
 
           <div id="remote-requests" class="remote-card" data-dj-only hidden>

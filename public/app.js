@@ -79,6 +79,13 @@ const els = {
   remoteRequests: document.querySelector("#remote-requests"),
   remoteRequestsCount: document.querySelector("#remote-requests-count"),
   remoteRequestsList: document.querySelector("#remote-requests-list"),
+  manifestLink: document.querySelector("#manifest-link"),
+  appTitle: document.querySelector("#app-title"),
+  newDjCode: document.querySelector("#new-dj-code"),
+  installCard: document.querySelector("#install-card"),
+  installSteps: document.querySelector("#install-steps"),
+  installButton: document.querySelector("#install-button"),
+  installDismiss: document.querySelector("#install-dismiss"),
   recoverBtn: document.querySelector("#recover-btn"),
   recoverStatus: document.querySelector("#recover-status"),
   remoteRecoverBtn: document.querySelector("#remote-recover-btn"),
@@ -127,11 +134,12 @@ const trackPrefsKey = "party-dj-booth-track-prefs";
 const recentSearchesKey = "party-dj-booth-recent-searches";
 const preflightKey = "party-dj-booth-sound-check";
 const guestVotesKey = "party-dj-booth-guest-votes";
+const installDismissedKey = "party-dj-booth-install-dismissed";
 const qrText = {
   dj: {
     label: "Phone Remote",
     alt: "DJ remote QR code",
-    hint: "Full control of the booth. Keep this one for yourself.",
+    hint: "Full control of the booth, and it stays the same after restarts. Keep this one for yourself.",
   },
   guest: {
     label: "Guest Pass",
@@ -256,12 +264,16 @@ function boot() {
   bindSearchControls();
   bindVoiceControls();
 
-  if (isRemote) renderConnection();
+  if (isRemote) {
+    renderConnection();
+    linkManifest();
+  }
 
   if (isGuest) {
     bindGuestControls();
   } else if (isRemote) {
     bindRemoteControls();
+    setupInstallCard();
   } else {
     bindDisplayControls();
     buildMixer();
@@ -311,10 +323,13 @@ function bindSocket() {
     }
   });
 
-  socket.on("disconnect", () => {
+  socket.on("disconnect", (reason) => {
     els.connectionPill.textContent = "Disconnected";
     renderConnection();
     renderSoundCheck();
+    // The server signs DJ phones out when the booth makes a new DJ code. Socket.IO doesn't retry
+    // after that by itself, so try once: the old code is refused and the banner says to rescan.
+    if (isRemote && reason === "io server disconnect") socket.connect();
   });
 
   socket.on("requests", (list) => {
@@ -675,7 +690,7 @@ function connectionProblem() {
       title: "This link is out of date",
       detail: isGuest
         ? "The booth was restarted, so the guest code changed. Scan the new guest QR code at the booth."
-        : "The server was restarted, so the code changed. Scan the QR code on the Mac again.",
+        : "A new DJ code was made on the booth. Scan the QR code on the Mac again.",
     };
   }
   if (!socket.connected) {
@@ -2530,6 +2545,82 @@ function renderPlatter(deck, parts) {
   platterLabel.classList.toggle("has-art", Boolean(videoId));
 }
 
+// --- Phone app ----------------------------------------------------------------------------------
+
+// Point the page's manifest at this phone's own link, so Add to Home Screen saves an icon that
+// opens the remote already paired.
+function linkManifest() {
+  const role = isGuest ? "guest" : "remote";
+  els.manifestLink.href = `/manifest.webmanifest?${role}=1&session=${encodeURIComponent(sessionCode)}`;
+  els.appTitle.content = isGuest ? "Party Guest" : "DJ Remote";
+}
+
+function isInstalledApp() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+// What to tap on this phone to put the remote on its home screen.
+function installSteps() {
+  const agent = navigator.userAgent;
+  // iPads ask for the desktop site and say they're Macs; a touch screen gives them away.
+  const iOS = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+  if (/Android/.test(agent)) return "Tap the browser's ⋮ menu, then Add to Home screen. The icon opens the remote already paired.";
+  if (iOS) return "Tap the Share button, then Add to Home Screen. The remote then opens full screen from its own icon, already paired.";
+  return "Use your browser's menu to add this page to your home screen. The icon opens the remote already paired.";
+}
+
+function setupInstallCard() {
+  if (isInstalledApp() || readJson(installDismissedKey, false)) return;
+  let installPrompt = null;
+  els.installCard.hidden = false;
+  els.installSteps.textContent = installSteps();
+
+  // Chrome offers its own install prompt only on HTTPS pages. The booth is plain http on the Wi-Fi,
+  // so this rarely fires there, and the menu steps above do the job.
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    els.installButton.hidden = false;
+  });
+  els.installButton.addEventListener("click", async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    installPrompt = null;
+    els.installButton.hidden = true;
+    if (outcome === "accepted") els.installCard.hidden = true;
+  });
+  els.installDismiss.addEventListener("click", () => {
+    els.installCard.hidden = true;
+    try {
+      writeJson(installDismissedKey, true);
+    } catch {
+      // Private windows can refuse storage; the card just comes back next time.
+    }
+  });
+  window.addEventListener("appinstalled", () => {
+    els.installCard.hidden = true;
+  });
+}
+
+// The DJ code survives restarts, so this is how to sign every DJ phone out.
+async function makeNewDjCode() {
+  const sure = window.confirm("Make a new DJ code? Every phone paired now, including remotes saved to home screens, will need to scan the QR code again.");
+  if (!sure) return;
+
+  try {
+    const response = await fetch("/api/session/new-code", { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    // Show the new code, and switch to the guest code again once a phone has paired with it.
+    qrTabPicked = false;
+    qrTab = "dj";
+    await fetchSession();
+    els.qrHint.textContent = "New DJ code made. Scan it with your phone to pair again.";
+  } catch {
+    els.qrHint.textContent = "Couldn't make a new code. Check the server is still running.";
+  }
+}
+
 // --- Get music back ---------------------------------------------------------------------------
 
 function bindRecovery() {
@@ -2780,6 +2871,7 @@ function showQrTab(name) {
   els.qrLabel.textContent = qrText[name].label;
   els.qrHint.textContent = qrText[name].hint;
   els.guestQrShow.hidden = name !== "guest";
+  els.newDjCode.hidden = name !== "dj";
 }
 
 // The DJ code gives full control, and the booth screen may be where guests can see it. Once the
@@ -2796,6 +2888,7 @@ function bindGuestTools() {
     });
   });
   els.guestQrShow.addEventListener("click", () => els.guestQrDialog.showModal());
+  els.newDjCode.addEventListener("click", makeNewDjCode);
   els.guestQrClose.addEventListener("click", () => els.guestQrDialog.close());
 
   els.requestsToggle.checked = booth.guestRequests;

@@ -4,3 +4,4 @@ music-downloads/
 .DS_Store
 npm-debug.log*
 .env
+.party-session.json
