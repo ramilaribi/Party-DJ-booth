@@ -18,9 +18,18 @@ const isFriend = !isGuest && params.has("friend");
 const isRemote = isGuest || isFriend || params.has("remote") || params.get("role") === "remote";
 const isDj = isRemote && !isGuest && !isFriend;
 const sessionCode = params.get("session") || "";
+// Only one booth window plays. This one does once the server says so; until then it's on standby
+// and sends nothing. The tab remembers being the booth, so a reload (or a server restart) gets
+// its place back instead of handing it to another window.
+const boothTabKey = "party-dj-booth-is-booth";
+let boothActive = false;
 const socket = window.io({
   // Sent on every connect and reconnect; the server checks it before accepting the socket.
-  auth: { role: isGuest ? "guest" : isFriend ? "friend" : isRemote ? "remote" : "display", session: sessionCode },
+  auth: (send) => send({
+    role: isGuest ? "guest" : isFriend ? "friend" : isRemote ? "remote" : "display",
+    session: sessionCode,
+    wasActive: !isRemote && (boothActive || readSession(boothTabKey) === "yes"),
+  }),
 });
 
 const els = {
@@ -100,6 +109,10 @@ const els = {
   installSteps: document.querySelector("#install-steps"),
   installButton: document.querySelector("#install-button"),
   installDismiss: document.querySelector("#install-dismiss"),
+  standby: document.querySelector("#booth-standby"),
+  standbyTitle: document.querySelector("#standby-title"),
+  standbyText: document.querySelector("#standby-text"),
+  standbyTakeover: document.querySelector("#standby-takeover"),
   recoverBtn: document.querySelector("#recover-btn"),
   recoverStatus: document.querySelector("#recover-status"),
   remoteRecoverBtn: document.querySelector("#remote-recover-btn"),
@@ -314,6 +327,7 @@ function boot() {
     bindSoundCheck();
     bindGuestTools();
     bindRecovery();
+    bindStandby();
     fetchSession();
     loadDownloadedTracks();
     applySettingsToInputs();
@@ -326,7 +340,7 @@ function boot() {
 
 function bindSocket() {
   socket.on("connect", () => {
-    els.connectionPill.textContent = isGuest ? "Guest linked" : isFriend ? "Friend linked" : isRemote ? "Remote linked" : "Booth live";
+    els.connectionPill.textContent = isGuest ? "Guest linked" : isFriend ? "Friend linked" : isRemote ? "Remote linked" : boothPill();
     everConnected = true;
     linkRefused = false;
     renderConnection();
@@ -407,6 +421,14 @@ function bindSocket() {
 
   socket.on("player:command", (command) => {
     if (!isRemote) handleRemoteCommand(command);
+  });
+
+  socket.on("booth:active", () => {
+    if (!isRemote) becomeBooth();
+  });
+
+  socket.on("booth:standby", () => {
+    if (!isRemote) goOnStandby();
   });
 
   socket.on("download:ready", (track) => {
@@ -761,7 +783,8 @@ function renderConnection() {
 }
 
 function handleRemoteCommand(command) {
-  if (!command || !command.type) return;
+  // The server only sends commands to the booth that plays. Check here as well.
+  if (!command || !command.type || !boothActive) return;
 
   // The server forwards only votes and requests from guests, and votes and picks from friends.
   // Check again here all the same.
@@ -836,7 +859,7 @@ function bindVoiceControls() {
 
   // V starts and stops listening on the booth, unless someone is typing.
   window.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "v" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "v" || event.repeat || event.metaKey || event.ctrlKey || event.altKey || !boothActive) return;
     if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
     toggleListening(boothVoice);
   });
@@ -2593,6 +2616,106 @@ function renderPlatter(deck, parts) {
   platterLabel.classList.toggle("has-art", Boolean(videoId));
 }
 
+// --- One booth at a time -------------------------------------------------------------------------
+
+function boothPill() {
+  if (!socket.connected) return "Connecting";
+  return boothActive ? "Booth live" : "Standby";
+}
+
+function bindStandby() {
+  // Standby can't be dismissed: the window has to either take over or stay quiet.
+  els.standby.addEventListener("cancel", (event) => event.preventDefault());
+  els.standbyTakeover.addEventListener("click", () => {
+    els.standbyTakeover.disabled = true;
+    els.standbyTakeover.textContent = "Moving the booth here…";
+    socket.emit("booth:takeover");
+  });
+}
+
+// The server made this window the booth: on first connect, after a reconnect, or after "Use this
+// window". A window that wasn't the booth first gets back the YouTube songs the last booth had,
+// before its own (maybe empty) queue replaces the server's copy.
+async function becomeBooth() {
+  let restored = 0;
+  if (!boothActive) {
+    try {
+      const session = await (await fetch("/api/session")).json();
+      restored = restoreYouTubeQueue(session.state);
+    } catch {
+      // The queue just starts from what this window has.
+    }
+  }
+
+  boothActive = true;
+  writeSession(boothTabKey, "yes");
+  if (els.standby.open) els.standby.close();
+  els.standbyTakeover.disabled = false;
+  els.standbyTakeover.textContent = "Use this window as the booth";
+  if (restored) {
+    booth.message = `This window is the booth. ${countLabel(restored, "YouTube song")} came back; downloaded songs load by themselves, and music files need choosing again.`;
+  }
+  publishedRequests = "";
+  renderDisplay();
+  syncFromDisplay(true);
+}
+
+// Another window became the booth. Stop everything this one plays (YouTube too), so no song plays
+// twice, and offer to move the booth back here.
+function goOnStandby() {
+  const wasPlaying = boothActive && booth.playing;
+  boothActive = false;
+  removeSession(boothTabKey);
+  decks.forEach((deck) => deck.stop());
+  booth.playing = false;
+  recognition?.stop();
+
+  els.standbyTitle.textContent = wasPlaying ? "The booth moved to another window" : "The booth is open in another window";
+  els.standbyText.textContent = wasPlaying
+    ? "The music stopped here, because only one window plays. Phones now control the other window."
+    : "Only one window plays the music, so songs never play twice. This one is on standby.";
+  if (!els.standby.open) els.standby.showModal();
+  renderDisplay();
+}
+
+// While the server runs, it keeps the playing booth's queue. YouTube songs can come back in a new
+// window; music files can't, because only the window they were chosen in can read them.
+function restoreYouTubeQueue(state) {
+  const saved = (state?.playlist || []).filter((track) => track.kind === "youtube" && track.videoId);
+  const missing = saved.filter((track) => !booth.tracks.some((item) => item.videoId === track.videoId));
+  missing.forEach((track) => queueYouTubeVideo({
+    videoId: track.videoId,
+    title: track.title,
+    channel: track.artist,
+    duration: track.duration,
+  }));
+  return missing.length;
+}
+
+function readSession(key) {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(key, value) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // Private windows can refuse storage; a reload then waits for the server to pick a booth.
+  }
+}
+
+function removeSession(key) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Nothing stored.
+  }
+}
+
 // --- Phone app ----------------------------------------------------------------------------------
 
 // Point the page's manifest at this phone's own link, so Add to Home Screen saves an icon that
@@ -3048,6 +3171,7 @@ function searchForRequest(text) {
 
 // DJ phones get the request list (never guests), as plain rows the booth already worked out.
 function publishRequests(rows) {
+  if (!boothActive) return;
   const json = JSON.stringify(rows);
   if (json === publishedRequests) return;
   publishedRequests = json;
@@ -3468,10 +3592,12 @@ function soundChecks() {
   return [
     {
       title: "Booth is open on the Mac",
-      state: socket.connected ? "ok" : "todo",
-      detail: socket.connected
-        ? "Connected to the server at localhost."
-        : "Not connected. Check the server is still running in Terminal, then reload this page.",
+      state: socket.connected && boothActive ? "ok" : "todo",
+      detail: !socket.connected
+        ? "Not connected. Check the server is still running in Terminal, then reload this page."
+        : boothActive
+          ? "Connected to the server at localhost. This is the only window that plays."
+          : "This window is on standby, because the booth is open in another window.",
     },
     {
       title: "Audio is unlocked",
@@ -3828,7 +3954,7 @@ function renderDisplay() {
     : "Choose audio files on the Mac. Your phone becomes the booth remote.";
   els.playBtn.textContent = booth.playing ? "Pause" : "Play";
   els.queueCount.textContent = `${booth.tracks.length} tracks`;
-  els.connectionPill.textContent = socket.connected ? "Booth live" : "Connecting";
+  els.connectionPill.textContent = boothPill();
   els.energyReadout.textContent = String(booth.energy);
   els.crossfadeReadout.textContent = `${booth.crossfade}s`;
   els.autodjReadout.textContent = booth.autoDj ? "Auto DJ on" : "Manual";
@@ -4229,7 +4355,7 @@ function remoteAction(label, command) {
 }
 
 function syncFromDisplay(force = false) {
-  if (isRemote) return;
+  if (isRemote || !boothActive) return;
   const now = Date.now();
   if (!force && now - lastSync < 650) return;
   lastSync = now;

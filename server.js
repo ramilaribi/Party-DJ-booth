@@ -55,6 +55,10 @@ const phoneLimits = { vote: 30, request: 3, pick: 12, search: 6 };
 const phoneActivity = new Map();
 // The booth's latest list of guests' song requests, for DJ phones that connect later.
 let latestRequests = [];
+// Only one booth plays. A second booth window (another browser, or the same one twice) would play
+// every song again and split the phones' commands, so the others wait on standby until someone
+// moves the booth to them. This is the socket id of the one that plays.
+let activeBoothId = null;
 
 await fs.promises.mkdir(downloadsDir, { recursive: true });
 
@@ -676,7 +680,7 @@ app.post("/api/download", requirePairing, async (req, res) => {
     };
 
     await upsertLibraryTrack(track);
-    io.to("booth").emit("download:ready", track);
+    if (activeBoothId) io.to(activeBoothId).emit("download:ready", track);
     res.json({ track });
   } catch (error) {
     res.status(502).json({
@@ -697,8 +701,22 @@ function publicRequests(list) {
   }));
 }
 
+function activeBooth() {
+  return activeBoothId ? io.of("/").sockets.get(activeBoothId) || null : null;
+}
+
+// Make this booth the one that plays, and put the one before it on standby (it stops its music).
+function setActiveBooth(socket) {
+  const previous = activeBooth();
+  activeBoothId = socket.id;
+  if (previous && previous !== socket) previous.emit("booth:standby");
+  socket.emit("booth:active");
+  updatePresence();
+}
+
 function updatePresence() {
-  let displays = 0;
+  // Phones count the booth that plays; standby windows don't control anything.
+  const displays = activeBooth() ? 1 : 0;
   let remotes = 0;
   let guests = 0;
   let friends = 0;
@@ -706,7 +724,6 @@ function updatePresence() {
   // Count live sockets instead of keeping running totals, so reconnects can't push the
   // numbers out of sync.
   for (const client of io.of("/").sockets.values()) {
-    if (client.data.role === "display") displays += 1;
     if (client.data.role === "remote") remotes += 1;
     if (client.data.role === "guest") guests += 1;
     if (client.data.role === "friend") friends += 1;
@@ -850,7 +867,12 @@ io.use((socket, next) => {
 io.on("connection", (socket) => {
   // Commands and downloads go only to the booth, so phones never see each other's commands.
   // Guests' song requests go only to DJ phones.
-  if (socket.data.role === "display") socket.join("booth");
+  if (socket.data.role === "display") {
+    // A booth that was playing before a reconnect (a server restart, say) takes its place back.
+    // A newly opened one plays only if no other booth does.
+    if (!activeBooth() || socket.handshake.auth?.wasActive === true) setActiveBooth(socket);
+    else socket.emit("booth:standby");
+  }
   if (socket.data.role === "remote") {
     socket.join("remotes");
     socket.emit("requests", latestRequests);
@@ -863,9 +885,14 @@ io.on("connection", (socket) => {
   updatePresence();
   socket.emit("state", partyState);
 
+  // "Use this window as the booth" on a standby booth.
+  socket.on("booth:takeover", () => {
+    if (socket.data.role === "display") setActiveBooth(socket);
+  });
+
   socket.on("display:state", (incoming = {}) => {
-    // Only the booth owns playback state; phones change it by sending commands.
-    if (socket.data.role !== "display") return;
+    // Only the booth that plays owns playback state; phones change it by sending commands.
+    if (socket.data.role !== "display" || socket.id !== activeBoothId) return;
 
     partyState = {
       ...partyState,
@@ -879,7 +906,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("display:requests", (list) => {
-    if (socket.data.role !== "display") return;
+    if (socket.data.role !== "display" || socket.id !== activeBoothId) return;
     latestRequests = publicRequests(list);
     io.to("remotes").emit("requests", latestRequests);
   });
@@ -893,8 +920,10 @@ io.on("connection", (socket) => {
     if (role === "friend") forwarded = friendCommand(socket, command);
     if (!forwarded) return;
 
-    // The role comes last, so a command can't claim to be from someone else.
-    io.to("booth").emit("player:command", {
+    // The role comes last, so a command can't claim to be from someone else. Only the booth that
+    // plays gets commands.
+    if (!activeBoothId) return;
+    io.to(activeBoothId).emit("player:command", {
       ...forwarded,
       role,
       at: Date.now(),
@@ -903,6 +932,8 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
+    // Standby windows don't take over by themselves: someone chooses which window plays next.
+    if (socket.id === activeBoothId) activeBoothId = null;
     updatePresence();
   });
 });
