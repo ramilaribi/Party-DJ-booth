@@ -1378,6 +1378,72 @@ input[type="range"] {
   vertical-align: middle;
 }
 
+.queue-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.6rem 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.queue-section-title:first-child {
+  margin-top: 0;
+}
+
+.queue-section-title span {
+  padding: 0.05rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+  letter-spacing: 0;
+}
+
+.queue-why {
+  margin: 0.2rem 0 0;
+  color: var(--lime);
+  font-size: 0.78rem;
+}
+
+.queue-played {
+  margin-top: 0.6rem;
+}
+
+.queue-played summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.queue-played summary::-webkit-details-marker {
+  display: none;
+}
+
+.queue-played summary .queue-section-title {
+  margin: 0;
+}
+
+.queue-played summary .queue-section-title::after {
+  content: "Show";
+  margin-left: auto;
+  font-size: 0.72rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.queue-played[open] summary .queue-section-title::after {
+  content: "Hide";
+}
+
+.queue-played-list {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.55rem;
+  opacity: 0.72;
+}
+
 .empty-state {
   padding: 1rem;
   border: 1px dashed rgba(255, 255, 255, 0.2);

@@ -7,6 +7,7 @@ import {
   phaseDifference,
   timeForPhase,
 } from "./mixing.js";
+import { queueSections } from "./sections.js";
 import { pickLimit, turnOrder, waitingFor } from "./turns.js";
 import { findQueuedTrack, parseVoiceCommand, requestKey } from "./voice.js";
 
@@ -3991,54 +3992,134 @@ function renderQueue() {
     return;
   }
 
-  els.queueList.replaceChildren(...booth.tracks.map((track, index) => {
-    const row = document.createElement("article");
-    row.className = `queue-row${index === booth.currentIndex ? " is-active" : ""}`;
-
-    const indexEl = document.createElement("div");
-    indexEl.className = "queue-index";
-    indexEl.textContent = String(index + 1).padStart(2, "0");
-
-    const info = document.createElement("div");
-    const title = document.createElement("p");
-    title.className = "queue-title";
-    title.textContent = track.title;
-    const meta = document.createElement("p");
-    meta.className = "queue-meta";
-    const bpm = track.bpm ? ` - ${track.bpm} BPM` : "";
-    meta.textContent = `${track.artist} - ${formatTime(track.duration)}${sourceLabel(track)}${bpm} - energy ${track.energy} - ${countLabel(track.votes, "vote")}`;
-    info.append(title, meta);
-    const upNext = upNextPosition(track);
-    if (upNext) {
-      row.classList.add("is-up-next");
-      title.prepend(upNextBadge(upNext));
-    }
-    const turn = turnFor(friendTurns(), track.id);
-    if (turn) title.prepend(turnBadge(turn));
-
-    const actions = document.createElement("div");
-    actions.className = "queue-actions";
-    if (turn) actions.append(actionButton("Drop pick", () => removePick(track.id)));
-    const playNow = actionButton("Play now", () => cueTrack(index, true));
-    const position = upNextPosition(track);
-    const playNext = actionButton(position ? "Cancel next" : "Play next", () => togglePlayNext(index));
-    if (position) playNext.classList.add("is-selected");
-    const vote = actionButton("Vote", () => {
-      track.votes += 1;
-      renderDisplay();
-      syncFromDisplay(true);
-    });
-    actions.append(playNow, playNext, vote, tagButton("Warm", track, 28), tagButton("Groove", track, 55), tagButton("Peak", track, 86));
-    if (booth.mixMode === "manual" && track.kind === "audio") {
-      actions.append(
-        actionButton("A", () => loadIntoDeck(decks[0], index)),
-        actionButton("B", () => loadIntoDeck(decks[1], index)),
-      );
-    }
-
-    row.append(indexEl, info, actions);
-    return row;
+  const sections = queueSections(
+    booth.tracks.map((track) => ({ id: track.id, playedOrder: booth.history.lastIndexOf(track.id) })),
+    {
+      currentId: booth.tracks[booth.currentIndex]?.id,
+      upNext: booth.upNext,
+      turns: friendTurns().map((pick) => pick.trackId),
+      nextId: booth.nextTrackId,
+      autoDj: autoDjPicks(booth.autoDj, booth.tracks.length),
+    },
+  );
+  const indexOf = new Map(booth.tracks.map((track, index) => [track.id, index]));
+  els.queueList.replaceChildren(...queueSectionEls("booth", sections, (id, why) => {
+    const index = indexOf.get(id);
+    return boothQueueRow(booth.tracks[index], index, whyText(why, booth.energy));
   }));
+}
+
+function boothQueueRow(track, index, why) {
+  const row = document.createElement("article");
+  row.className = `queue-row${index === booth.currentIndex ? " is-active" : ""}`;
+
+  const indexEl = document.createElement("div");
+  indexEl.className = "queue-index";
+  indexEl.textContent = String(index + 1).padStart(2, "0");
+
+  const info = document.createElement("div");
+  const title = document.createElement("p");
+  title.className = "queue-title";
+  title.textContent = track.title;
+  const meta = document.createElement("p");
+  meta.className = "queue-meta";
+  const bpm = track.bpm ? ` - ${track.bpm} BPM` : "";
+  meta.textContent = `${track.artist} - ${formatTime(track.duration)}${sourceLabel(track)}${bpm} - energy ${track.energy} - ${countLabel(track.votes, "vote")}`;
+  info.append(title, meta);
+  if (why) info.append(whyLine(why));
+  const upNext = upNextPosition(track);
+  if (upNext) {
+    row.classList.add("is-up-next");
+    title.prepend(upNextBadge(upNext));
+  }
+  const turn = turnFor(friendTurns(), track.id);
+  if (turn) title.prepend(turnBadge(turn));
+
+  const actions = document.createElement("div");
+  actions.className = "queue-actions";
+  if (turn) actions.append(actionButton("Drop pick", () => removePick(track.id)));
+  const playNow = actionButton("Play now", () => cueTrack(index, true));
+  const position = upNextPosition(track);
+  const playNext = actionButton(position ? "Cancel next" : "Play next", () => togglePlayNext(index));
+  if (position) playNext.classList.add("is-selected");
+  const vote = actionButton("Vote", () => {
+    track.votes += 1;
+    renderDisplay();
+    syncFromDisplay(true);
+  });
+  actions.append(playNow, playNext, vote, tagButton("Warm", track, 28), tagButton("Groove", track, 55), tagButton("Peak", track, 86));
+  if (booth.mixMode === "manual" && track.kind === "audio") {
+    actions.append(
+      actionButton("A", () => loadIntoDeck(decks[0], index)),
+      actionButton("B", () => loadIntoDeck(decks[1], index)),
+    );
+  }
+
+  row.append(indexEl, info, actions);
+  return row;
+}
+
+// Which sections are open stays put while the queue redraws.
+const playedOpen = { booth: false, remote: false };
+
+// Auto DJ picks by energy and votes once there are 3 songs; below that, the list order decides.
+function autoDjPicks(autoDj, count) {
+  return Boolean(autoDj) && count >= 3;
+}
+
+// Why a song is next. Requests and friends' turns already wear a badge saying so.
+function whyText(why, energy) {
+  if (why === "auto") return `Auto DJ pick: best match for energy ${energy ?? 52} and votes`;
+  if (why === "list") return "Next in the list";
+  return "";
+}
+
+function whyLine(text) {
+  const line = document.createElement("p");
+  line.className = "queue-why";
+  line.textContent = text;
+  return line;
+}
+
+function sectionTitle(text, count) {
+  const heading = document.createElement("h3");
+  heading.className = "queue-section-title";
+  heading.textContent = text;
+  if (count !== undefined) {
+    const number = document.createElement("span");
+    number.textContent = String(count);
+    heading.append(number);
+  }
+  return heading;
+}
+
+// Now, Up next, Later, then Played folded away, so old songs don't crowd the live queue.
+// rowFor(id, why) builds one song's row.
+function queueSectionEls(view, sections, rowFor) {
+  const parts = [];
+  if (sections.now) parts.push(sectionTitle("Now"), rowFor(sections.now, ""));
+  if (sections.next.length) {
+    parts.push(sectionTitle("Up next", sections.next.length), ...sections.next.map((item) => rowFor(item.id, item.why)));
+  }
+  if (sections.later.length) {
+    parts.push(sectionTitle("Later", sections.later.length), ...sections.later.map((id) => rowFor(id, "")));
+  }
+  if (sections.played.length) {
+    const details = document.createElement("details");
+    details.className = "queue-played";
+    details.open = playedOpen[view];
+    details.addEventListener("toggle", () => {
+      playedOpen[view] = details.open;
+    });
+    const summary = document.createElement("summary");
+    summary.append(sectionTitle("Played", sections.played.length));
+    const list = document.createElement("div");
+    list.className = "queue-played-list";
+    list.append(...sections.played.map((id) => rowFor(id, "")));
+    details.append(summary, list);
+    parts.push(details);
+  }
+  return parts;
 }
 
 function renderSearchResults(section, results) {
@@ -4286,61 +4367,81 @@ function renderRemote() {
     isGuest || isFriend ? [...guestVotes] : null,
     remoteState.turns || [],
     myFriendId,
-    playlist.map((track) => [track.id, track.title, track.artist, track.duration, track.kind, track.votes, track.upNext]),
+    remoteState.nextTrackId,
+    autoDjPicks(remoteState.autoDj, playlist.length),
+    remoteState.energy,
+    playlist.map((track) => [track.id, track.title, track.artist, track.duration, track.kind, track.votes, track.upNext, track.playedOrder]),
   ]);
   if (signature === queueSignature) return;
   queueSignature = signature;
 
-  els.remoteQueue.replaceChildren(...playlist.map((track, index) => {
-    const row = document.createElement("article");
-    row.className = `queue-row${track.id === remoteState.currentTrackId ? " is-active" : ""}`;
+  const sections = queueSections(
+    playlist.map((track) => ({ id: track.id, playedOrder: track.playedOrder ?? -1 })),
+    {
+      currentId: remoteState.currentTrackId,
+      upNext: playlist.filter((track) => track.upNext).sort((a, b) => a.upNext - b.upNext).map((track) => track.id),
+      turns: (remoteState.turns || []).map((pick) => pick.trackId),
+      nextId: remoteState.nextTrackId,
+      autoDj: autoDjPicks(remoteState.autoDj, playlist.length),
+    },
+  );
+  const indexOf = new Map(playlist.map((track, index) => [track.id, index]));
+  els.remoteQueue.replaceChildren(...queueSectionEls("remote", sections, (id, why) => {
+    const index = indexOf.get(id);
+    return remoteQueueRow(playlist[index], index, whyText(why, remoteState.energy));
+  }));
+}
 
-    const indexEl = document.createElement("div");
-    indexEl.className = "queue-index";
-    indexEl.textContent = String(index + 1).padStart(2, "0");
+function remoteQueueRow(track, index, why) {
+  const row = document.createElement("article");
+  row.className = `queue-row${track.id === remoteState.currentTrackId ? " is-active" : ""}`;
 
-    const info = document.createElement("div");
-    const title = document.createElement("p");
-    title.className = "queue-title";
-    title.textContent = track.title;
-    const meta = document.createElement("p");
-    meta.className = "queue-meta";
-    meta.textContent = `${track.artist} - ${formatTime(track.duration)}${sourceLabel(track)} - ${countLabel(track.votes || 0, "vote")}`;
-    info.append(title, meta);
+  const indexEl = document.createElement("div");
+  indexEl.className = "queue-index";
+  indexEl.textContent = String(index + 1).padStart(2, "0");
 
-    const actions = document.createElement("div");
-    actions.className = "queue-actions";
-    if (track.upNext) {
-      row.classList.add("is-up-next");
-      title.prepend(upNextBadge(track.upNext));
-    }
-    const turn = turnFor(remoteState.turns || [], track.id);
-    if (turn) title.prepend(turnBadge(turn));
-    if (track.id === remoteState.currentTrackId) {
-      const playing = document.createElement("span");
-      playing.className = "now-label";
-      playing.textContent = "Now playing";
-      actions.append(playing);
-      row.append(indexEl, info, actions);
-      return row;
-    }
-    if (isGuest || isFriend) {
-      if (isFriend) actions.append(friendPickButton(track, turn));
-      actions.append(guestVoteButton(track));
-      row.append(indexEl, info, actions);
-      return row;
-    }
-    if (turn) actions.append(remoteAction("Drop pick", { type: "dropPick", trackId: track.id }));
+  const info = document.createElement("div");
+  const title = document.createElement("p");
+  title.className = "queue-title";
+  title.textContent = track.title;
+  const meta = document.createElement("p");
+  meta.className = "queue-meta";
+  meta.textContent = `${track.artist} - ${formatTime(track.duration)}${sourceLabel(track)} - ${countLabel(track.votes || 0, "vote")}`;
+  info.append(title, meta);
+  if (why) info.append(whyLine(why));
 
-    const playNext = remoteAction(track.upNext ? "Cancel next" : "Play next", { type: "playNext", trackId: track.id });
-    if (track.upNext) playNext.classList.add("is-selected");
-    const playNow = remoteAction("Play now", { type: "jumpTo", trackId: track.id });
-    playNow.classList.add("is-now");
-    actions.append(playNow, playNext, remoteAction("Vote", { type: "vote", trackId: track.id }));
-
+  const actions = document.createElement("div");
+  actions.className = "queue-actions";
+  if (track.upNext) {
+    row.classList.add("is-up-next");
+    title.prepend(upNextBadge(track.upNext));
+  }
+  const turn = turnFor(remoteState.turns || [], track.id);
+  if (turn) title.prepend(turnBadge(turn));
+  if (track.id === remoteState.currentTrackId) {
+    const playing = document.createElement("span");
+    playing.className = "now-label";
+    playing.textContent = "Now playing";
+    actions.append(playing);
     row.append(indexEl, info, actions);
     return row;
-  }));
+  }
+  if (isGuest || isFriend) {
+    if (isFriend) actions.append(friendPickButton(track, turn));
+    actions.append(guestVoteButton(track));
+    row.append(indexEl, info, actions);
+    return row;
+  }
+  if (turn) actions.append(remoteAction("Drop pick", { type: "dropPick", trackId: track.id }));
+
+  const playNext = remoteAction(track.upNext ? "Cancel next" : "Play next", { type: "playNext", trackId: track.id });
+  if (track.upNext) playNext.classList.add("is-selected");
+  const playNow = remoteAction("Play now", { type: "jumpTo", trackId: track.id });
+  playNow.classList.add("is-now");
+  actions.append(playNow, playNext, remoteAction("Vote", { type: "vote", trackId: track.id }));
+
+  row.append(indexEl, info, actions);
+  return row;
 }
 
 function remoteAction(label, command) {
@@ -4394,6 +4495,7 @@ function publicTrack(track) {
     energy: track.energy,
     votes: track.votes,
     upNext: upNextPosition(track),
+    playedOrder: booth.history.lastIndexOf(track.id),
     ...(track.kind === "youtube" ? { videoId: track.videoId } : {}),
   };
 }

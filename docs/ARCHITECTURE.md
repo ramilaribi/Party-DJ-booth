@@ -274,6 +274,12 @@ The phone remote is a home-screen web app, not a full PWA:
 - **Booth.** `booth.picks` holds `{ trackId, friendId, at }`, at most 3 per friend (`pickLimit`). `turnOrder()` in `public/turns.js` orders them: the friend who has waited longest since their last song goes first (`booth.lastTurn`), ties to whoever picked first, and each friend's picks keep their order. `chooseNextIndex()` takes the DJ's Up next first, then the turns, then Auto DJ. `rememberPlay()` removes a pick when it starts and stamps that friend's turn. Picks of unplayable tracks are skipped.
 - **Phones.** The state carries `turns` (track id, friend id, name) in play order. Friend phones show them with Remove on their own, a Pick button per queue row, and YouTube results with Add to my turns. DJ phones and the booth show the turns with Drop. Friends' search card is YouTube only, without Add all or playlist import.
 
+## Queue Sections
+
+- **Helper.** `queueSections(tracks, { currentId, upNext, turns, nextId, autoDj })` in `public/sections.js` puts every track in exactly one section. Up next is the DJ's Up next list (`why: "asked"`), then friends' turns (`"turn"`), then the booth's `nextTrackId` if it isn't already there (`"auto"` or `"list"`). The real `nextTrackId` is moved to the top, so a request that can't play (unplayable YouTube) never looks like it's next. Later keeps list order; Played is sorted by `playedOrder`, newest first.
+- **Played.** `playedOrder` is `booth.history.lastIndexOf(track.id)`, sent to phones in `publicTrack()` (-1 = not played). The current song is in the history but stays in Now.
+- **Rendering.** `renderQueue()` and `renderRemote()` both call `queueSectionEls()`, which builds the section titles and a `<details>` for Played; `boothQueueRow()` and `remoteQueueRow()` build one row. `playedOpen` keeps Played open or folded across redraws. `autoDjPicks()` mirrors `chooseNextIndex()`: Auto DJ only picks once there are 3 songs. The phone's redraw signature includes `nextTrackId`, Auto DJ, energy, and `playedOrder`.
+
 ## One Booth At A Time
 
 - **Server.** `activeBoothId` is the one booth socket that plays. A booth connecting with `wasActive: true` in its handshake takes that place; any other booth plays only if no booth does, and otherwise gets `booth:standby`. `booth:takeover` from a booth socket moves the place and sends `booth:standby` to the old one. Commands, `download:ready`, and the request list go only to the active booth, and only its `display:state` and `display:requests` count. `presence.displays` counts only the active booth. When it disconnects, no other window is promoted by itself.
@@ -381,6 +387,10 @@ Playlist files are not stored permanently. You choose them again when you start 
 `public/turns.js`
 
 - Orders friends' picks into fair turns.
+
+`public/sections.js`
+
+- Splits the queue into Now, Up next, Later, and Played.
 
 `public/styles.css`
 

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check public/app.js && node --check public/voice.js && node --check public/mixing.js && node --check public/turns.js && node --check scripts/make-icons.mjs",
+    "check": "node --check server.js && node --check public/app.js && node --check public/voice.js && node --check public/mixing.js && node --check public/turns.js && node --check public/sections.js && node --check scripts/make-icons.mjs",
     "test": "node --test",
     "icons": "node scripts/make-icons.mjs"
   },

@@ -10,7 +10,7 @@ Use this as the working list for making Party DJ Booth more useful during a real
 4. Better Phone Remote (done 2026-10-10)
 5. Party Recovery Button (done 2026-10-10)
 6. PWA Install Mode (done 2026-10-10)
-7. Queue Sections
+7. Queue Sections (done 2026-12-11)
 8. Smart DJ Suggestions
 9. Theme / Venue Modes
 10. Waveform Preview
@@ -170,6 +170,8 @@ Why it helps:
 **Status: done (2026-10-10), asked for by the owner.** A third QR code for friends: they add songs from YouTube or the queue, up to 3 each, and the songs play in fair turns. Only the DJ can skip, pause, or change the volume. See Friends: Share Music In Turns in the README.
 
 ## 7. Queue Sections
+
+**Status: done (2026-12-11).** The booth and every phone split the queue into Now, Up next (with why each song is there), Later, and a folded Played section, most recent first. Manual ordering stays Play now / Play next / Cancel next. See Queue Sections in the README.
 
 Split the queue into clearer party flow.
 

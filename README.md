@@ -369,6 +369,17 @@ With Auto DJ off, songs play in list order and cut over when each song ends.
 - **Play now** (queue rows and search results) switches to that song right away.
 - **Play next** puts the song right after the current one without interrupting it. Requests line up in the order they were asked for, marked "Up next", "Up next #2", and so on, and they come before Auto DJ's own picks. Press **Cancel next** to take one off. Voice works too: "play Get Lucky next".
 
+### Queue sections
+
+The queue on the Mac and on every phone is split into four parts, so a long list stays easy to scan:
+
+- **Now**: the song playing.
+- **Up next**: what plays next, in order. Songs someone asked for wear their "Up next" badge, friends' picks wear "Name · turn N", and when nobody asked for anything the booth's own pick says why: *Auto DJ pick: best match for energy 52 and votes*, or *Next in the list* when Auto DJ is off. The top song is always the one that really plays next.
+- **Later**: every song that hasn't played yet, in list order.
+- **Played**: songs that already played, newest first. It's folded away; tap **Played** to show or hide it. They can still be played again.
+
+To change the order, use **Play next** (and **Cancel next**) or **Play now**. The numbers on the rows stay each song's place in the list.
+
 ### Crossfade
 
 - 0 seconds means instant cuts.
@@ -437,11 +448,13 @@ public/app.js             Player, queue, mixer, Auto DJ, visualizer, voice, remo
 public/mixing.js          BPM detection, beat matching, crossfader and filter curves
 public/voice.js           Voice command parser and song matching
 public/turns.js           Friends' turn order
+public/sections.js        Splits the queue into Now, Up next, Later, Played
 public/icon-*.png         Home-screen icons (made by scripts/make-icons.mjs)
 scripts/make-icons.mjs    Draws the icons from the favicon's shapes
 test/mixing.test.js       Tests for the mixing maths and BPM detection
 test/voice.test.js        Tests for the voice command parser
 test/turns.test.js        Tests for the friends' turn order
+test/sections.test.js     Tests for the queue sections
 docs/WEEKEND_RUNBOOK.md   Practical party checklist
 docs/ARCHITECTURE.md      Technical structure
 PROJECT_HANDOFF.md        Project status, known issues, and next steps
