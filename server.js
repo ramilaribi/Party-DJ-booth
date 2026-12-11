@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
@@ -23,6 +24,22 @@ const port = Number(process.env.PORT || 4242);
 const youtubeApiKey = process.env.YOUTUBE_API_KEY || "";
 const youtubeApiBase = "https://www.googleapis.com/youtube/v3";
 const maxDownloadBytes = 60 * 1024 * 1024;
+const tooLargeMessage = "This audio file is larger than the 60 MB party download limit.";
+
+// Passes bytes through and fails with code TOO_LARGE once more than maxBytes have gone by.
+function byteLimit(maxBytes) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      seen += chunk.length;
+      if (seen > maxBytes) {
+        callback(Object.assign(new Error("Download is over the size limit."), { code: "TOO_LARGE" }));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+}
 const openAudioFilter = [
   "mediatype:audio",
   "(collection:opensource_audio OR collection:netlabels OR collection:etree)",
@@ -658,13 +675,25 @@ app.post("/api/download", requirePairing, async (req, res) => {
 
       const contentLength = Number(audioResponse.headers.get("content-length") || audioFile.size || 0);
       if (contentLength > maxDownloadBytes) {
-        res.status(413).json({ error: "This audio file is larger than the 60 MB party download limit." });
+        await audioResponse.body.cancel().catch(() => {});
+        res.status(413).json({ error: tooLargeMessage });
         return;
       }
 
+      // The announced size can be missing or wrong, so count the bytes as they arrive too.
       const tempPath = `${localPath}.download`;
-      await pipeline(audioResponse.body, fs.createWriteStream(tempPath));
-      await fs.promises.rename(tempPath, localPath);
+      try {
+        await pipeline(audioResponse.body, byteLimit(maxDownloadBytes), fs.createWriteStream(tempPath));
+        await fs.promises.rename(tempPath, localPath);
+      } catch (error) {
+        // Never leave a half-written file behind in the music folder.
+        await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+        if (error.code === "TOO_LARGE") {
+          res.status(413).json({ error: tooLargeMessage });
+          return;
+        }
+        throw error;
+      }
     }
 
     const track = {

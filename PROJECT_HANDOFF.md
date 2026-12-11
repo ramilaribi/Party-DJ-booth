@@ -100,7 +100,7 @@ Not verified yet:
 Found in the 2026-10-09 code review and not fixed yet, most important first:
 
 1. **Large libraries are slow.** Each imported file triggers a full queue re-render and a full playlist broadcast. The whole playlist is also resent every 700 ms. (Phones now skip redrawing the queue when nothing in it changed.)
-2. **Download leftovers.** A failed download leaves a `.download` temp file. Parallel downloads of the same file share one temp path.
+2. **Parallel downloads of the same file share one temp path.** (Fixed 2026-12-11: a failed download no longer leaves its `.download` temp file behind, and the 60 MB limit is now counted while the file streams in, not only from the size the server announces.)
 3. **YouTube decks have no effects.** YouTube's audio never reaches Web Audio, so a YouTube deck has no EQ, filter, tempo, BPM, or beat matching, and transitions from it fall back to a crossfade.
 4. **No visualizer or EQ on YouTube tracks.** Their audio stays inside YouTube's cross-origin player and can't reach Web Audio.
 5. **A YouTube start can't be retried mid-transition.** A video that times out while starting is skipped for this round and retried in the next one.

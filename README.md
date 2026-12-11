@@ -207,7 +207,7 @@ Use the Find Music card on the Mac or phone.
 4. The file is saved into `music-downloads/`.
 5. The downloaded track is added to the live queue.
 
-This feature searches Internet Archive open audio collections such as open source audio, netlabels, and the Live Music Archive. Items marked stream-only are left out, and files larger than 60 MB are skipped. The server only downloads items that this search can return, so other Internet Archive items are refused. It is designed for legal downloadable tracks, not copyrighted commercial music ripping.
+This feature searches Internet Archive open audio collections such as open source audio, netlabels, and the Live Music Archive. Items marked stream-only are left out, and files larger than 60 MB are skipped. The limit is also counted while a file downloads, so a file that turns out bigger than announced is stopped, and a failed download never leaves a half-written file in `music-downloads/`. The server only downloads items that this search can return, so other Internet Archive items are refused. It is designed for legal downloadable tracks, not copyrighted commercial music ripping.
 
 ## Supported Music
 
