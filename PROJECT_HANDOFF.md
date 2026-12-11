@@ -378,7 +378,20 @@ Not verified yet: real phones, and four friends picking at once during a real pa
 
 How it was verified: 85 unit tests. A new scripted test (18 checks): the first window plays and the second waits; phones count one booth; commands reach only the playing one; a standby window can't change what phones see; takeover moves the booth and the commands; phones can't take over; closing the booth leaves none (and no crash); after a restart, the window that was the booth gets its place back. The friends (40), guest (35), request (9), security (16), and home-screen (26) suites pass. In the browser with two booth windows: the second showed the standby screen, Use this window moved the booth and brought back 2 YouTube songs, the first went quiet on standby, and reloading the booth kept its place.
 
-Next in the backlog: item 7, Queue Sections.
+**Done on 2026-12-11: queue sections (backlog item 7).** The queue on the booth and every phone (DJ, friends, guests) is split into Now, Up next, Later, and Played.
+
+- **Up next** shows requests, then friends' turns, then the booth's own pick with why it's next ("Auto DJ pick: best match for energy N and votes" or "Next in the list"). The top row is always the song that really plays next.
+- **Played** is folded by default, newest first, and stays open or closed while the queue redraws.
+- Ordering is still Play now / Play next / Cancel next: no drag and drop, on purpose.
+- `public/sections.js` holds the split, with 7 tests in `test/sections.test.js`.
+
+How it was verified: 92 unit tests (7 new). In the browser on a test port with 5 YouTube songs: Now / Up next (Auto DJ pick with its reason) / Later on the booth; Play next moved a song into Up next and the Auto DJ pick back to Later; Play now moved the old song into Played; Played opens and closes; the DJ phone (mobile size) showed the same sections.
+
+Not verified yet: friends' and guests' phones showing the sections, and a real party.
+
+Also on 2026-12-11: downloads now count the 60 MB limit while streaming and remove their temp file when they fail.
+
+Next in the backlog: item 8, Smart DJ Suggestions.
 
 For the current experience-upgrade backlog, see [docs/EXPERIENCE_UPGRADES.md](docs/EXPERIENCE_UPGRADES.md). Suggested order:
 
@@ -388,7 +401,7 @@ For the current experience-upgrade backlog, see [docs/EXPERIENCE_UPGRADES.md](do
 4. Better Phone Remote
 5. Party Recovery Button
 6. PWA Install Mode
-7. Queue Sections
+7. Queue Sections (done)
 8. Smart DJ Suggestions
 9. Theme / Venue Modes
 10. Waveform Preview
